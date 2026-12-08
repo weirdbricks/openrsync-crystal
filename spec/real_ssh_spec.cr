@@ -2,11 +2,8 @@ require "./spec_helper"
 
 # The Phase 1b check: push and pull against stock rsync on a real machine over
 # ssh. It runs only when the operator names a host, because no host is
-# available to a plain checkout; `spec/support/local_sshd.sh` in the ssh shard
+# available to a plain checkout; the ssh shard's `spec/support/local_sshd.sh`
 # stands one up in a container when there is none at hand.
-#
-# `sh spec/support/local_sshd.sh` does not exist here, so this spec points at
-# the ssh shard's copy if it is a sibling, and skips when nothing is named.
 class RealSSHTest < Minitest::Test
   include CLIHelpers
 
