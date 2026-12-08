@@ -252,7 +252,7 @@ module OpenRsyncCrystal
         nil
       },
       verbose: ->(command : Command, on : Bool, _value : String?) {
-        command.verbose += on ? 1 : -1
+        command.verbose += on ? 1 : -1 unless command.verbose.negative?
         nil
       },
       help: ->(command : Command, _on : Bool, _value : String?) {
@@ -364,7 +364,7 @@ module OpenRsyncCrystal
     property files_from_path : String? = nil
 
     # `-v` minus a `-q`, in openrsync's spelling: a level below zero asks the
-    # peer for `-q`.
+    # peer for `-q`, and once `-q` was given a later `-v` cannot raise it back.
     property verbose : Int32 = 0
 
     # What this side prints when the transfer ends, and how.
@@ -626,7 +626,10 @@ module OpenRsyncCrystal
               when "p" then 1024_i64 ** 5
               else          1_i64
               end
-      (match[1].to_f * scale).to_i64
+      product = match[1].to_f * scale
+      raise UsageError.new("#{option}: #{text.inspect} is too large") if product >= Int64::MAX.to_f
+
+      product.to_i64
     end
 
     # A plain count, `--max-delete` and `--contimeout` being counts of things

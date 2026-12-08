@@ -53,6 +53,32 @@ class CommandTest < Minitest::Test
     assert_equal(-1, Command.parse(%w[-q src/ dest]).verbose)
   end
 
+  # `-q` suppresses non-error messages, so a later `-v` cannot raise the level
+  # back, whichever order the words came in.
+  def test_quiet_wins_over_a_later_verbose
+    assert_equal(-1, Command.parse(%w[-vv -q src/ dest]).verbose)
+    assert_equal(-1, Command.parse(%w[-q -vv src/ dest]).verbose)
+  end
+
+  # A size past what Int64 can hold is refused rather than wrapped or raised
+  # through as a crash.
+  def test_an_oversized_size_is_refused
+    error = assert_raises(UsageError) { Command.parse(%w[--max-size=99999999p src/ dest]) }
+
+    assert_includes error.message.to_s, "too large"
+  end
+
+  # `--contimeout` is the ssh session's timeout, not the core's.
+  def test_contimeout_reaches_the_ssh_record
+    command = Command.parse(%w[--contimeout=30 src/ dest])
+
+    assert_equal 30, command.ssh.connect_timeout
+  end
+
+  def test_a_bad_contimeout_is_refused
+    assert_raises(UsageError) { Command.parse(%w[--contimeout=later src/ dest]) }
+  end
+
   def test_a_counted_flag_counts
     assert_equal 2, Command.parse(%w[-x -x src/ dest]).options.one_file_system
   end

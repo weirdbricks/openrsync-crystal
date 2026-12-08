@@ -54,10 +54,10 @@ module OpenRsyncCrystal
 
       host = word[0...stop]
       path = word[(stop + 1)..]
-      raise UsageError.new("#{word}: empty remote host") if host.empty?
       if path.starts_with?(':')
         raise UsageError.new("#{word}: rsync daemon mode is not supported")
       end
+      raise UsageError.new("#{word}: empty remote host") if host.empty?
       raise UsageError.new("#{word}: empty remote path") if path.empty?
 
       Endpoint.new(host, path)

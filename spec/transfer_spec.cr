@@ -105,6 +105,20 @@ class TransferTest < Minitest::Test
     end
   end
 
+  # A peer that died before the session produced nothing to report, so no
+  # stats are printed even when they were asked for.
+  def test_stats_are_silent_when_the_peer_died
+    with_trees do |source, dest, _|
+      failing = script(File.dirname(source), "#!/bin/sh\nexit 7\n")
+
+      status, output, _ = run_cli(
+        ["-a", "--stats", "-e", failing, "#{source}/", "host:#{dest}"])
+
+      assert_equal 7, status
+      assert_empty output
+    end
+  end
+
   def test_an_ssh_style_failure_keeps_its_255
     with_trees do |source, dest, _|
       refusing = script(File.dirname(source),

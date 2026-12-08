@@ -102,6 +102,14 @@ class EndpointTest < Minitest::Test
     assert_includes error.message.to_s, "daemon mode is not supported"
   end
 
+  # A module form with no host at all is still a daemon form, not an empty
+  # host.
+  def test_a_bare_daemon_module_is_refused
+    error = assert_raises(UsageError) { Endpoint.parse("::module") }
+
+    assert_includes error.message.to_s, "daemon mode is not supported"
+  end
+
   def test_a_daemon_url_is_refused
     error = assert_raises(UsageError) { Endpoint.parse("rsync://example.org/module/path") }
 
