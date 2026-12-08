@@ -48,10 +48,11 @@ those versions.
 - **rsync daemon mode** (`rsync://`, `host::module`) is refused by name.
 - **Local to local** has no peer: the core is a client, so both ends local is
   refused rather than emulated.
-- **Compression** is `zlibx` only: `-z` asks the peer to compress and lets
-  the protocol-30 name lists pick the method, and `--compress-choice` accepts
-  `zlibx` or `none`. `zlib` (the legacy stream), `zstd`, `lz4`,
-  `--compress-level` and `--skip-compress` are refused by name.
+- **Compression** is `zstd` or `zlibx`: `-z` asks the peer to compress and lets
+  the protocol-30 name lists pick the method (zstd preferred), and
+  `--compress-choice` accepts `zstd`, `zlibx` or `none`. `zlib` (the legacy
+  stream), `lz4`, `--compress-level` and `--skip-compress` are refused by
+  name.
 - **`-i` on a push** is refused: itemizing is the receiving side's report, and
   a remote receiver has no channel back at protocol 27.
 - **ACLs, xattrs, `--out-format`, `--address`, `--port`** are not implemented;

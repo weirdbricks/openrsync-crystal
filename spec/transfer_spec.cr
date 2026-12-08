@@ -89,6 +89,28 @@ class TransferTest < Minitest::Test
     end
   end
 
+  def test_a_compressed_push_with_the_zstd_method_reaches_stock_rsync
+    with_trees do |source, dest, program|
+      status, _, diagnostics = run_cli(
+        ["-a", "--compress-choice=zstd", "-e", program,
+         "#{source}/", "host:#{dest}"])
+
+      assert_equal 0, status, diagnostics
+      assert_same_tree source, dest
+    end
+  end
+
+  def test_a_compressed_pull_with_the_zstd_method_reaches_stock_rsync
+    with_trees do |source, dest, program|
+      status, _, diagnostics = run_cli(
+        ["-a", "--compress-choice=zstd", "-e", program,
+         "host:#{source}/", dest])
+
+      assert_equal 0, status, diagnostics
+      assert_same_tree source, dest
+    end
+  end
+
   def test_a_protocol_outside_the_range_is_a_syntax_error
     with_trees do |source, dest, program|
       status, _, diagnostics = run_cli(

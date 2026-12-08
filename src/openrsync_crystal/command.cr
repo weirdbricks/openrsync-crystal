@@ -565,6 +565,7 @@ module OpenRsyncCrystal
         bit8: @flags[:bit8],
         checksum: @flags[:checksum],
         compress: compression?,
+        compress_choice: @compress_choice,
         copy_dirlinks: @flags[:copy_dirlinks],
         copy_links: @flags[:copy_links],
         copy_unsafe_links: @flags[:copy_unsafe_links],
@@ -689,10 +690,12 @@ module OpenRsyncCrystal
     end
 
     # The method `--compress-choice` names. rsync knows `zstd`, `lz4`, `zlibx`,
-    # `zlib` and `none`; this port writes only the zlibx stream, so everything
-    # else is refused by name instead of being negotiated and then failing.
+    # `zlib` and `none`; this port writes the zstd and zlibx streams, so
+    # everything else is refused by name instead of being negotiated and then
+    # failing.
     def self.compression(value : String?) : Core::Compression?
       case value.to_s.downcase
+      when "zstd"  then Core::Compression::Zstd
       when "zlibx" then Core::Compression::Zlibx
       when "none"  then nil
       when "zlib"
@@ -700,7 +703,7 @@ module OpenRsyncCrystal
           "--compress-choice=zlib needs the legacy zlib stream, which this port does not write")
       else
         raise UsageError.new(
-          "--compress-choice: #{value.to_s.inspect} is not a method this port writes (zlibx)")
+          "--compress-choice: #{value.to_s.inspect} is not a method this port writes (zstd, zlibx)")
       end
     end
 
