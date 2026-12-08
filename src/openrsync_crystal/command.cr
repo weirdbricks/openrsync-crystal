@@ -19,7 +19,7 @@ module OpenRsyncCrystal
       :rsh, :filter, :exclude, :include, :exclude_from, :include_from,
       :files_from, :block_size, :temp_dir, :max_delete, :max_size, :min_size,
       :bwlimit, :rsync_path, :backup_dir, :suffix, :contimeout, :compare_dest,
-      :copy_dest, :link_dest,
+      :copy_dest, :link_dest, :protocol, :compress_choice,
     }
 
     # The keys that are exactly one switch in the options record, so their name
@@ -92,6 +92,7 @@ module OpenRsyncCrystal
       "checksum"            => {:checksum, true},
       "compare-dest"        => {:compare_dest, true},
       "compress"            => {:compress, true},
+      "compress-choice"     => {:compress_choice, true},
       "contimeout"          => {:contimeout, true},
       "copy-dest"           => {:copy_dest, true},
       "copy-dirlinks"       => {:copy_dirlinks, true},
@@ -157,6 +158,7 @@ module OpenRsyncCrystal
       "partial"             => {:partial, true},
       "perms"               => {:preserve_perms, true},
       "progress"            => {:progress, true},
+      "protocol"            => {:protocol, true},
       "quiet"               => {:quiet, true},
       "recursive"           => {:recursive, true},
       "relative"            => {:relative, true},
@@ -267,8 +269,13 @@ module OpenRsyncCrystal
         command.cvs = on
         nil
       },
-      compress: ->(_command : Command, _on : Bool, _value : String?) {
-        raise UsageError.new("--compress: compression is not implemented yet")
+      compress: ->(command : Command, on : Bool, _value : String?) {
+        command.flags[:compress] = on
+        nil
+      },
+      compress_choice: ->(command : Command, _on : Bool, value : String?) {
+        command.compress_choice = Command.compression(value)
+        nil
       },
       rsh:    ->(command : Command, _on : Bool, value : String?) { command.rsh(value); nil },
       filter: ->(command : Command, _on : Bool, value : String?) {
@@ -337,6 +344,11 @@ module OpenRsyncCrystal
         command.connect_timeout = Command.count("--contimeout", value).to_i32
         nil
       },
+      protocol: ->(command : Command, _on : Bool, value : String?) {
+        command.protocol = Command.protocol_version(value)
+        command.protocol_given = true
+        nil
+      },
       compare_dest: ->(command : Command, _on : Bool, value : String?) {
         command.basedir(value, Core::BaseMode::Compare, "--compare-dest")
         nil
@@ -399,6 +411,20 @@ module OpenRsyncCrystal
     property backup_dir : String? = nil
     property backup_suffix : String? = nil
     property connect_timeout : Int32? = nil
+
+    # The protocol this side announces, and so the ceiling the handshake
+    # negotiates under. The default is the one this port was written for, as
+    # rsync's is; a newer one is a caller's choice.
+    property protocol : Int32 = Core::Session::DEFAULT_PROTOCOL
+
+    # Whether `--protocol` was named, which decides whether `-z` may raise the
+    # default to the version compression needs.
+    property? protocol_given : Bool = false
+
+    # The compression method asked for by name, if any. Only `zlibx` is
+    # implemented; `nil` means `-z` alone, where the name lists decide.
+    property compress_choice : Core::Compression? = nil
+
     property? cvs : Bool = false
 
     @basedir : Array(String) = [] of String
@@ -538,7 +564,7 @@ module OpenRsyncCrystal
         backup: @flags[:backup],
         bit8: @flags[:bit8],
         checksum: @flags[:checksum],
-        compress: false,
+        compress: compression?,
         copy_dirlinks: @flags[:copy_dirlinks],
         copy_links: @flags[:copy_links],
         copy_unsafe_links: @flags[:copy_unsafe_links],
@@ -571,6 +597,19 @@ module OpenRsyncCrystal
         update: @flags[:update],
         whole_file: @flags[:whole_file],
       )
+
+      # Compression only exists as the protocol-30 name lists, so `-z` with no
+      # `--protocol` raises the announcement to the oldest version that has
+      # them. A caller that named a lower one is told, rather than silently
+      # having its protocol overruled.
+      if compression? && @protocol < 30 && !@protocol_given
+        @protocol = 30
+      end
+
+      if compression? && @protocol < 30
+        raise UsageError.new(
+          "--protocol=#{@protocol} cannot compress: the negotiated method needs 30 or higher")
+      end
 
       @ssh = SshOptions.new(program: @rsh_program, extra_args: @rsh_words,
         connect_timeout: @connect_timeout)
@@ -641,6 +680,48 @@ module OpenRsyncCrystal
       raise UsageError.new("#{option}: #{text.inspect} is negative") if number < 0
 
       number
+    end
+
+    # Whether this command compresses: `-z`, or a method named by
+    # `--compress-choice`.
+    def compression? : Bool
+      @flags[:compress] || !@compress_choice.nil?
+    end
+
+    # The method `--compress-choice` names. rsync knows `zstd`, `lz4`, `zlibx`,
+    # `zlib` and `none`; this port writes only the zlibx stream, so everything
+    # else is refused by name instead of being negotiated and then failing.
+    def self.compression(value : String?) : Core::Compression?
+      case value.to_s.downcase
+      when "zlibx" then Core::Compression::Zlibx
+      when "none"  then nil
+      when "zlib"
+        raise UsageError.new(
+          "--compress-choice=zlib needs the legacy zlib stream, which this port does not write")
+      else
+        raise UsageError.new(
+          "--compress-choice: #{value.to_s.inspect} is not a method this port writes (zlibx)")
+      end
+    end
+
+    # `--protocol=N`. rsync itself accepts anything down to 20 and leaves the
+    # negotiation to the peers; this port speaks a smaller range, and a version
+    # outside it is refused here rather than deeper in the core, so the caller
+    # is told before anything is spawned.
+    def self.protocol_version(value : String?) : Int32
+      text = value.to_s
+      version = text.to_i32?
+      if version.nil? || !text.matches?(/\A\d+\z/)
+        raise UsageError.new("--protocol: #{text.inspect} is not a number")
+      end
+
+      unless Core::Session::SUPPORTED_MIN <= version <= Core::Session::SUPPORTED_MAX
+        raise UsageError.new(
+          "--protocol: #{version} is not one this port speaks " \
+          "(#{Core::Session::SUPPORTED_MIN}..#{Core::Session::SUPPORTED_MAX})")
+      end
+
+      version
     end
   end
 end

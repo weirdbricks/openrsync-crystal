@@ -98,6 +98,15 @@ path and content only, because a real host may disagree about permissions.
   names; which file they came from is argv's business.
 - **`-e` is one word here too.** The shell has to quote it, exactly as
   openrsync expects, because the core splits it the same way.
+- **`-z` raises the default protocol to 30.** Compression exists only as the
+  `zlibx` method negotiated over the protocol-30 name lists, so a bare `-z`
+  announces 30 rather than 27. A caller that named a lower `--protocol` gets
+  a usage error instead of having its choice overruled, and every method but
+  `zlibx` is refused by name.
+- **`--protocol` takes only what the core speaks (27..33).** rsync accepts
+  anything down to 20 and leaves older layouts to code this port does not have;
+  a number outside the range is a usage error, refused before ssh is spawned.
+  The default stays 27, so a newer version is a caller's explicit choice.
 
 [core]: https://github.com/weirdbricks/openrsync-crystal-core
 [ssh]: https://github.com/weirdbricks/openrsync-crystal-ssh

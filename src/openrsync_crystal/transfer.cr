@@ -112,7 +112,8 @@ module OpenRsyncCrystal
       options = @command.options
       outcome = SshTransport.connect(options, :sender,
         host: host, ssh: @command.ssh, sink: sink,
-        verbose: @command.verbose, stderr_sink: @diagnostics) do |session|
+        verbose: @command.verbose, stderr_sink: @diagnostics,
+        protocol: @command.protocol) do |session|
         sender = Core::Sender.new(session, options, source_ends.map(&.path),
           @command.rules, names)
         sender.progress = Core::Progress.new(@output) if @command.progress?
@@ -128,7 +129,8 @@ module OpenRsyncCrystal
       options = @command.options
       outcome = SshTransport.connect(options, :receiver,
         host: host, ssh: @command.ssh, sources: remote_sources,
-        verbose: @command.verbose, stderr_sink: @diagnostics) do |session|
+        verbose: @command.verbose, stderr_sink: @diagnostics,
+        protocol: @command.protocol) do |session|
         receiver = Core::Receiver.new(session, options, sink, @command.rules, names)
         receiver.itemize_io = @output if @command.itemize?
         receiver.progress = Core::Progress.new(@output) if @command.progress?

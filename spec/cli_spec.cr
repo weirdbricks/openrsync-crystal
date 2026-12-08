@@ -14,12 +14,16 @@ class CLITest < Minitest::Test
     assert_empty diagnostics
   end
 
+  # The range and the default are both named, because `--protocol` can move
+  # within the range and a caller reading `--version` should see what it may
+  # ask for without running `--help`.
   def test_version_names_the_protocol
     status, output, _ = run_cli(%w[--version])
 
     assert_equal 0, status
     assert_includes output, "openrsync-crystal 0.1.0"
-    assert_includes output, "protocol 27"
+    assert_includes output, "protocol 27..33"
+    assert_includes output, "default 27"
   end
 
   def test_an_unknown_switch_is_a_syntax_error

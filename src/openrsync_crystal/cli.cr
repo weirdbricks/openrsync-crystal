@@ -57,7 +57,9 @@ module OpenRsyncCrystal
     end
 
     private def version(output : IO) : Int32
-      output.puts "#{PROGRAM} #{VERSION} (rsync protocol #{Core::Session::PROTOCOL})"
+      output.puts "#{PROGRAM} #{VERSION} (rsync protocol " \
+                  "#{Core::Session::SUPPORTED_MIN}..#{Core::Session::SUPPORTED_MAX}, " \
+                  "default #{Core::Session::DEFAULT_PROTOCOL})"
       0
     end
 

@@ -32,6 +32,73 @@ class TransferTest < Minitest::Test
     end
   end
 
+  # `--protocol` has to reach the handshake, not just the parser: at 31 stock
+  # rsync's newer list and channel forms are in play, so a green run means the
+  # option really changed the transfer. Only 31 is asked for because the suite
+  # pins rsync 3.5, which announces 32.
+  def test_a_push_at_a_newer_protocol_still_interoperates
+    with_trees do |source, dest, program|
+      status, _, diagnostics = run_cli(
+        ["-a", "--protocol=31", "-e", program, "#{source}/", "host:#{dest}"])
+
+      assert_equal 0, status, diagnostics
+      assert_same_tree source, dest
+    end
+  end
+
+  def test_a_pull_at_a_newer_protocol_still_interoperates
+    with_trees do |source, dest, program|
+      status, _, diagnostics = run_cli(
+        ["-a", "--protocol=31", "-e", program, "host:#{source}/", dest])
+
+      assert_equal 0, status, diagnostics
+      assert_same_tree source, dest
+    end
+  end
+
+  # `-z` raises the protocol to 30 on its own, so the name lists are negotiated
+  # and the token stream is deflated; stock rsync is the reference both ways.
+  def test_a_compressed_push_reaches_stock_rsync
+    with_trees do |source, dest, program|
+      status, _, diagnostics = run_cli(
+        ["-a", "-z", "-e", program, "#{source}/", "host:#{dest}"])
+
+      assert_equal 0, status, diagnostics
+      assert_same_tree source, dest
+    end
+  end
+
+  def test_a_compressed_pull_reaches_stock_rsync
+    with_trees do |source, dest, program|
+      status, _, diagnostics = run_cli(
+        ["-a", "-z", "-e", program, "host:#{source}/", dest])
+
+      assert_equal 0, status, diagnostics
+      assert_same_tree source, dest
+    end
+  end
+
+  def test_a_named_zlibx_method_compresses_too
+    with_trees do |source, dest, program|
+      status, _, diagnostics = run_cli(
+        ["-a", "--compress-choice=zlibx", "-e", program,
+         "#{source}/", "host:#{dest}"])
+
+      assert_equal 0, status, diagnostics
+      assert_same_tree source, dest
+    end
+  end
+
+  def test_a_protocol_outside_the_range_is_a_syntax_error
+    with_trees do |source, dest, program|
+      status, _, diagnostics = run_cli(
+        ["-a", "--protocol=99", "-e", program, "#{source}/", "host:#{dest}"])
+
+      assert_equal 1, status
+      assert_includes diagnostics, "not one this port speaks"
+    end
+  end
+
   # The remote path is a remote word, so a space in it survives only because
   # the core quoted it before the stand-in's shell split the command.
   def test_a_remote_path_with_a_space_survives_the_split

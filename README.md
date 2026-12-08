@@ -11,7 +11,8 @@ invocation is the ssh shard's. This shard owns the switches, the `host:path`
 grammar, the direction, and the exit status.
 
 It is **not** an official openrsync project, and it is **not** a complete
-`rsync`: it speaks protocol 27, remote-shell mode only.
+`rsync`: it speaks protocols 27 to 33, remote-shell mode only, and the default
+is the oldest of that range (`-z` raises it to 30, which compression needs).
 
 ## Status
 
@@ -32,13 +33,25 @@ tabs into ssh's argv exactly as the core splits it, so the shell has to quote
 it: `-e 'ssh -p 2222'`. Everything else about ssh (`~/.ssh/config`, agents,
 `ProxyJump`) comes from ssh's own configuration.
 
+### Protocol version
+
+The default is 27, the version openrsync itself speaks. `--protocol=28` to
+`--protocol=33` asks for a newer one; the transfer settles on the lower of what
+the two ends announce, so a peer older than the request simply gets its own
+version. A number outside that range is refused before anything is spawned,
+because nothing here knows those layouts. rsync's own `--protocol` accepts
+anything down to 20; this port is narrower because it is a client of exactly
+those versions.
+
 ### What it does not do
 
 - **rsync daemon mode** (`rsync://`, `host::module`) is refused by name.
 - **Local to local** has no peer: the core is a client, so both ends local is
   refused rather than emulated.
-- **Compression** (`-z`) is refused, because nothing on the wire is
-  compressed yet.
+- **Compression** is `zlibx` only: `-z` asks the peer to compress and lets
+  the protocol-30 name lists pick the method, and `--compress-choice` accepts
+  `zlibx` or `none`. `zlib` (the legacy stream), `zstd`, `lz4`,
+  `--compress-level` and `--skip-compress` are refused by name.
 - **`-i` on a push** is refused: itemizing is the receiving side's report, and
   a remote receiver has no channel back at protocol 27.
 - **ACLs, xattrs, `--out-format`, `--address`, `--port`** are not implemented;

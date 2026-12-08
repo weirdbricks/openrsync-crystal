@@ -231,10 +231,69 @@ class CommandTest < Minitest::Test
     assert_includes error.message.to_s, "cannot be combined"
   end
 
-  def test_compression_is_refused_because_nothing_is_compressed
-    error = assert_raises(UsageError) { Command.parse(%w[-z src/ dest]) }
+  # `-z` asks for the bytes to be compressed. The method is zlibx, negotiated
+  # over the protocol-30 name lists, so the announcement is raised to 30 when
+  # the caller did not pick a version.
+  def test_compression_turns_on_and_raises_the_protocol_to_30
+    command = Command.parse(%w[-z src/ dest])
 
-    assert_includes error.message.to_s, "not implemented"
+    assert command.options.compress
+    assert command.compression?
+    assert_equal 30, command.protocol
+  end
+
+  def test_a_named_protocol_is_not_raised_by_compression
+    command = Command.parse(%w[-z --protocol=31 src/ dest])
+
+    assert_equal 31, command.protocol
+  end
+
+  # A caller that named a protocol without the name lists is told rather than
+  # having its choice overruled.
+  def test_compression_below_protocol_30_is_refused_when_the_protocol_was_named
+    error = assert_raises(UsageError) { Command.parse(%w[-z --protocol=27 src/ dest]) }
+
+    assert_includes error.message.to_s, "cannot compress"
+  end
+
+  def test_only_zlibx_can_be_named_as_the_method
+    assert Command.parse(%w[--compress-choice=zlibx src/ dest]).options.compress
+    refute Command.parse(%w[--compress-choice=none src/ dest]).options.compress
+  end
+
+  def test_the_legacy_zlib_method_is_refused_by_name
+    error = assert_raises(UsageError) { Command.parse(%w[--compress-choice=zlib src/ dest]) }
+
+    assert_includes error.message.to_s, "legacy zlib"
+  end
+
+  def test_an_unknown_compression_method_is_refused
+    error = assert_raises(UsageError) { Command.parse(%w[--compress-choice=lz4 src/ dest]) }
+
+    assert_includes error.message.to_s, "not a method this port writes"
+  end
+
+  # `--protocol` picks the version this side announces; the default is the one
+  # the port was written for, and every version the core speaks is accepted.
+  def test_the_default_protocol_is_the_oldest_one
+    assert_equal 27, Command.parse(%w[src/ dest]).protocol
+  end
+
+  def test_a_protocol_is_read_from_the_option
+    assert_equal 30, Command.parse(%w[--protocol=30 src/ dest]).protocol
+    assert_equal 33, Command.parse(%w[--protocol 33 src/ dest]).protocol
+  end
+
+  def test_an_out_of_range_protocol_is_refused_before_anything_runs
+    error = assert_raises(UsageError) { Command.parse(%w[--protocol=26 src/ dest]) }
+
+    assert_includes error.message.to_s, "not one this port speaks"
+  end
+
+  def test_a_protocol_that_is_not_a_number_is_refused
+    error = assert_raises(UsageError) { Command.parse(%w[--protocol=newest src/ dest]) }
+
+    assert_includes error.message.to_s, "not a number"
   end
 
   def test_an_unknown_short_switch_is_refused
