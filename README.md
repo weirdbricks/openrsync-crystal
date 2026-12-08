@@ -1,0 +1,119 @@
+# openrsync-crystal
+
+The `rsync`-style command for the [openrsync][openrsync] Crystal port. It parses
+the command line, decides which end is remote, and drives
+[`openrsync-crystal-core`][core]'s sender or receiver over
+[`openrsync-crystal-ssh`][ssh].
+
+Everything below argv belongs to the other shards: the protocol, the remote
+`rsync --server` command line and its quoting are the core's, and the ssh
+invocation is the ssh shard's. This shard owns the switches, the `host:path`
+grammar, the direction, and the exit status.
+
+It is **not** an official openrsync project, and it is **not** a complete
+`rsync`: it speaks protocol 27, remote-shell mode only.
+
+## Status
+
+Phase 1b of the openrsync-crystal plan (the workspace's `OPENRSYNC_PLAN.md`): push and pull against stock
+`rsync` on a real machine over ssh. The suite checks both directions against a
+stock `rsync --server` through a stand-in that joins the remote words with
+spaces and hands them to a shell, which is what ssh does with a remote command;
+the opt-in real-host spec does the same over a real ssh session.
+
+```sh
+openrsync-crystal -a ~/src/ example.org:/srv/dest      # push
+openrsync-crystal -a example.org:/srv/src/ ~/backup    # pull
+openrsync-crystal -a -e 'ssh -p 2222 -i ~/.ssh/id' ...  # ssh's own options
+```
+
+The remote end is `[user@]host:path`. `-e` is one word, split on spaces and
+tabs into ssh's argv exactly as the core splits it, so the shell has to quote
+it: `-e 'ssh -p 2222'`. Everything else about ssh (`~/.ssh/config`, agents,
+`ProxyJump`) comes from ssh's own configuration.
+
+### What it does not do
+
+- **rsync daemon mode** (`rsync://`, `host::module`) is refused by name.
+- **Local to local** has no peer: the core is a client, so both ends local is
+  refused rather than emulated.
+- **Compression** (`-z`) is refused, because nothing on the wire is
+  compressed yet.
+- **`-i` on a push** is refused: itemizing is the receiving side's report, and
+  a remote receiver has no channel back at protocol 27.
+- **ACLs, xattrs, `--out-format`, `--address`, `--port`** are not implemented;
+  they are unknown options rather than silently ignored ones.
+- **Human-readable sizes** (`-h` in rsync) do not exist here: `-h` prints the
+  usage, as openrsync's does.
+- **Long-option abbreviations** (`--del` for `--delete`) only work where they
+  are aliases; there is no prefix matching.
+
+## Exit status
+
+| Status | Meaning |
+|---|---|
+| 0 | everything asked for moved |
+| 1 | the command line does not parse (or `-z`, daemon forms, local-to-local) |
+| 2 | the protocol failed (core `Error`) |
+| 23 | the receiving side could not move everything |
+| 255 | ssh itself failed; ssh's reason is in the message |
+| other | the peer's own exit status, passed through unchanged |
+
+## Usage
+
+Options are openrsync's names; `--help` lists the ones this command implements.
+`--stats`, `--progress` and `-i` print through the streams the caller passes in,
+which is how the specs assert on them.
+
+## Requirements
+
+Crystal >= 1.21.0, `ssh` on `PATH`, and stock `rsync` on the *remote* host. The
+test suite spawns a local stock `rsync --server` as the reference peer, so it
+must be on `PATH` here too. Dependencies are pinned by `shard.lock`.
+
+## Commands
+
+```sh
+shards install                       # once per clone
+make -C lib/ameba                    # builds lib/ameba/bin/ameba, once
+crystal run spec/all_spec.cr         # the whole suite (minitest, not std Spec)
+lib/ameba/bin/ameba --no-color       # lint: must be fully clean
+crystal tool format --check src spec # format gate
+shards build                         # bin/openrsync-crystal
+```
+
+`spec/all_spec.cr` is the single entry point: minitest runs from an `at_exit`
+hook, so a new spec file must be added to that glom.
+
+The real-host check runs only when a host is named:
+
+```sh
+OPENRSYNC_SSH_HOST=root@example.org OPENRSYNC_SSH_PORT=2222 \
+  OPENRSYNC_SSH_IDENTITY=/path/to/key OPENRSYNC_SSH_PATH=/tmp \
+  crystal run spec/all_spec.cr
+```
+
+Without a remote machine, the ssh shard's `spec/support/local_sshd.sh` starts a
+throwaway sshd with stock `rsync` in a container on `127.0.0.1` and prints the
+exports above; it is a real ssh session, so a real login shell does the word
+splitting the in-suite stand-in imitates.
+
+## Quality gates
+
+Every commit must have ameba fully clean (no exclusions, no inline
+`# ameba:disable`) and be compiler-warning-free, deprecations included. A
+pre-commit hook enforces both. Enable it once per clone:
+
+```sh
+git config core.hooksPath .githooks
+```
+
+## Attribution
+
+ISC; see `LICENSE` and `NOTICE`. The switch table, the `host:path` grammar and
+the direction rule follow openrsync's `main.c` (`rsync_getopt()` and
+`fargs_parse()`), from [kristapsdz/openrsync][openrsync].
+
+[core]: https://github.com/weirdbricks/openrsync-crystal-core
+[ssh]: https://github.com/weirdbricks/openrsync-crystal-ssh
+[openrsync]: https://github.com/kristapsdz/openrsync

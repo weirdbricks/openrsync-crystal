@@ -1,0 +1,643 @@
+module OpenRsyncCrystal
+  # The command line, parsed into everything a transfer needs and nothing
+  # about how it runs.
+  #
+  # The switches are openrsync's (`main.c`'s `rsync_shopts`/`lopts` and the
+  # switch bodies of `rsync_getopt()`), mapped onto the core's `Options`, its
+  # `Rules` and the ssh shard's `Options`. Parsing never touches the network or
+  # a peer, so a bad command line is refused before anything is spawned; only a
+  # `--files-from` list is read late, at transfer time, which is how rsync
+  # treats it too.
+  #
+  # `-h` prints the usage, as openrsync does. rsync's `-h` means
+  # human-readable, which this command does not implement, so the two cannot
+  # both be honoured; `--help` is the same thing spelled out.
+  class Command
+    # The keys that take a value, attached (`-B1024`, `--exclude=*.tmp`) or in
+    # the next word (`-B 1024`, `--exclude *.tmp`).
+    VALUE_KEYS = {
+      :rsh, :filter, :exclude, :include, :exclude_from, :include_from,
+      :files_from, :block_size, :temp_dir, :max_delete, :max_size, :min_size,
+      :bwlimit, :rsync_path, :backup_dir, :suffix, :contimeout, :compare_dest,
+      :copy_dest, :link_dest,
+    }
+
+    # The keys that are exactly one switch in the options record, so their name
+    # is the record's field name and `finish` reads them straight across. A
+    # `--no-...` form writes the same key with false.
+    FLAG_KEYS = {
+      :recursive, :preserve_links, :preserve_perms, :preserve_times,
+      :preserve_gids, :preserve_uids, :devices, :specials, :noimpdirs,
+      :relative, :whole_file, :sparse, :checksum, :hard_links, :update,
+      :ignore_times, :size_only, :safe_links, :copy_links, :copy_dirlinks,
+      :copy_unsafe_links, :keep_dirlinks, :ignore_existing,
+      :ignore_non_existing, :ignore_errors, :force_delete, :del_excl,
+      :partial, :backup, :bit8, :from0, :omit_dir_times, :omit_link_times,
+    }
+
+    # The short switches, from openrsync's `rsync_shopts`.
+    SHORT = {
+      '0' => :from0,
+      '4' => :ipv4,
+      '6' => :ipv6,
+      '8' => :bit8,
+      'a' => :archive,
+      'b' => :backup,
+      'B' => :block_size,
+      'c' => :checksum,
+      'C' => :cvs,
+      'D' => :devices_specials,
+      'e' => :rsh,
+      'f' => :filter,
+      'g' => :preserve_gids,
+      'h' => :help,
+      'H' => :hard_links,
+      'i' => :itemize,
+      'I' => :ignore_times,
+      'J' => :omit_link_times,
+      'k' => :copy_dirlinks,
+      'K' => :keep_dirlinks,
+      'l' => :preserve_links,
+      'L' => :copy_links,
+      'n' => :dry_run,
+      'O' => :omit_dir_times,
+      'o' => :preserve_uids,
+      'p' => :preserve_perms,
+      'P' => :partial_progress,
+      'q' => :quiet,
+      'r' => :recursive,
+      'R' => :relative,
+      'S' => :sparse,
+      't' => :preserve_times,
+      'T' => :temp_dir,
+      'u' => :update,
+      'v' => :verbose,
+      'V' => :version,
+      'W' => :whole_file,
+      'x' => :one_file_system,
+      'z' => :compress,
+    }
+
+    # The long switches and, for each, the key and whether it turns a flag on
+    # or off. Every `--no-...` openrsync accepts is here rather than derived,
+    # because `--no-implied-dirs` is not the negation of anything: it asks for
+    # the opposite of the default.
+    LONG = {
+      "8-bit-output"        => {:bit8, true},
+      "archive"             => {:archive, true},
+      "backup"              => {:backup, true},
+      "backup-dir"          => {:backup_dir, true},
+      "block-size"          => {:block_size, true},
+      "bwlimit"             => {:bwlimit, true},
+      "checksum"            => {:checksum, true},
+      "compare-dest"        => {:compare_dest, true},
+      "compress"            => {:compress, true},
+      "contimeout"          => {:contimeout, true},
+      "copy-dest"           => {:copy_dest, true},
+      "copy-dirlinks"       => {:copy_dirlinks, true},
+      "copy-links"          => {:copy_links, true},
+      "copy-unsafe-links"   => {:copy_unsafe_links, true},
+      "cvs-exclude"         => {:cvs, true},
+      "del"                 => {:delete_unspecified, true},
+      "delete"              => {:delete_unspecified, true},
+      "delete-after"        => {:delete_after, true},
+      "delete-before"       => {:delete_before, true},
+      "delete-delay"        => {:delete_delay, true},
+      "delete-during"       => {:delete_during, true},
+      "delete-excluded"     => {:del_excl, true},
+      "devices"             => {:devices, true},
+      "dry-run"             => {:dry_run, true},
+      "exclude"             => {:exclude, true},
+      "exclude-from"        => {:exclude_from, true},
+      "existing"            => {:ignore_non_existing, true},
+      "files-from"          => {:files_from, true},
+      "filter"              => {:filter, true},
+      "force"               => {:force_delete, true},
+      "from0"               => {:from0, true},
+      "group"               => {:preserve_gids, true},
+      "hard-links"          => {:hard_links, true},
+      "help"                => {:help, true},
+      "ignore-errors"       => {:ignore_errors, true},
+      "ignore-existing"     => {:ignore_existing, true},
+      "ignore-non-existing" => {:ignore_non_existing, true},
+      "ignore-times"        => {:ignore_times, true},
+      "include"             => {:include, true},
+      "include-from"        => {:include_from, true},
+      "itemize-changes"     => {:itemize, true},
+      "ipv4"                => {:ipv4, true},
+      "ipv6"                => {:ipv6, true},
+      "keep-dirlinks"       => {:keep_dirlinks, true},
+      "link-dest"           => {:link_dest, true},
+      "links"               => {:preserve_links, true},
+      "max-delete"          => {:max_delete, true},
+      "max-size"            => {:max_size, true},
+      "min-size"            => {:min_size, true},
+      "no-J"                => {:omit_link_times, false},
+      "no-O"                => {:omit_dir_times, false},
+      "no-R"                => {:relative, false},
+      "no-W"                => {:whole_file, false},
+      "no-devices"          => {:devices, false},
+      "no-group"            => {:preserve_gids, false},
+      "no-implied-dirs"     => {:noimpdirs, true},
+      "no-links"            => {:preserve_links, false},
+      "no-omit-dir-times"   => {:omit_dir_times, false},
+      "no-omit-link-times"  => {:omit_link_times, false},
+      "no-owner"            => {:preserve_uids, false},
+      "no-partial"          => {:partial, false},
+      "no-perms"            => {:preserve_perms, false},
+      "no-r"                => {:recursive, false},
+      "no-recursive"        => {:recursive, false},
+      "no-relative"         => {:relative, false},
+      "no-specials"         => {:specials, false},
+      "no-times"            => {:preserve_times, false},
+      "no-whole-file"       => {:whole_file, false},
+      "numeric-ids"         => {:numeric_ids, true},
+      "one-file-system"     => {:one_file_system, true},
+      "owner"               => {:preserve_uids, true},
+      "partial"             => {:partial, true},
+      "perms"               => {:preserve_perms, true},
+      "progress"            => {:progress, true},
+      "quiet"               => {:quiet, true},
+      "recursive"           => {:recursive, true},
+      "relative"            => {:relative, true},
+      "rsh"                 => {:rsh, true},
+      "rsync-path"          => {:rsync_path, true},
+      "safe-links"          => {:safe_links, true},
+      "size-only"           => {:size_only, true},
+      "sparse"              => {:sparse, true},
+      "specials"            => {:specials, true},
+      "stats"               => {:stats, true},
+      "suffix"              => {:suffix, true},
+      "temp-dir"            => {:temp_dir, true},
+      "times"               => {:preserve_times, true},
+      "update"              => {:update, true},
+      "verbose"             => {:verbose, true},
+      "version"             => {:version, true},
+      "whole-file"          => {:whole_file, true},
+    }
+
+    # The switches that are more than one flag: `-a` and `-D` each set several,
+    # `-x` counts, the delete family picks a mode, and the value keys store what
+    # they were given. Each body reads like openrsync's `case` arm.
+    SETTERS = {
+      archive: ->(command : Command, on : Bool, _value : String?) {
+        %i[recursive preserve_links preserve_perms preserve_times preserve_gids
+          preserve_uids devices specials].each { |key| command.flags[key] = on }
+        nil
+      },
+      devices_specials: ->(command : Command, on : Bool, _value : String?) {
+        command.flags[:devices] = on
+        command.flags[:specials] = on
+        nil
+      },
+      one_file_system: ->(command : Command, on : Bool, _value : String?) {
+        command.filesystem_count += on ? 1 : -1
+        nil
+      },
+      delete_unspecified: ->(command : Command, _on : Bool, _value : String?) {
+        command.delete_mode = Core::DeleteMode::Unspecified
+        nil
+      },
+      delete_before: ->(command : Command, _on : Bool, _value : String?) {
+        command.delete_mode = Core::DeleteMode::Before
+        nil
+      },
+      delete_during: ->(command : Command, _on : Bool, _value : String?) {
+        command.delete_mode = Core::DeleteMode::During
+        nil
+      },
+      delete_delay: ->(command : Command, _on : Bool, _value : String?) {
+        command.delete_mode = Core::DeleteMode::Delay
+        nil
+      },
+      delete_after: ->(command : Command, _on : Bool, _value : String?) {
+        command.delete_mode = Core::DeleteMode::After
+        nil
+      },
+      dry_run: ->(command : Command, on : Bool, _value : String?) {
+        command.dry_run = on ? Core::DryRun::Full : Core::DryRun::Disabled
+        nil
+      },
+      numeric_ids: ->(command : Command, on : Bool, _value : String?) {
+        command.numeric_ids = on ? Core::NumericIds::Full : Core::NumericIds::Off
+        nil
+      },
+      ipv4: ->(command : Command, on : Bool, _value : String?) {
+        command.ipf = on ? 4 : 0
+        nil
+      },
+      ipv6: ->(command : Command, on : Bool, _value : String?) {
+        command.ipf = on ? 6 : 0
+        nil
+      },
+      itemize: ->(command : Command, on : Bool, _value : String?) {
+        command.itemize = on
+        nil
+      },
+      stats: ->(command : Command, on : Bool, _value : String?) {
+        command.stats = on
+        nil
+      },
+      progress: ->(command : Command, on : Bool, _value : String?) {
+        command.progress = on
+        nil
+      },
+      partial_progress: ->(command : Command, on : Bool, _value : String?) {
+        command.flags[:partial] = on
+        command.progress = on
+        nil
+      },
+      quiet: ->(command : Command, _on : Bool, _value : String?) {
+        command.verbose = -1
+        nil
+      },
+      verbose: ->(command : Command, on : Bool, _value : String?) {
+        command.verbose += on ? 1 : -1
+        nil
+      },
+      help: ->(command : Command, _on : Bool, _value : String?) {
+        command.help = true
+        nil
+      },
+      version: ->(command : Command, _on : Bool, _value : String?) {
+        command.version = true
+        nil
+      },
+      cvs: ->(command : Command, on : Bool, _value : String?) {
+        command.cvs = on
+        nil
+      },
+      compress: ->(_command : Command, _on : Bool, _value : String?) {
+        raise UsageError.new("--compress: compression is not implemented yet")
+      },
+      rsh:    ->(command : Command, _on : Bool, value : String?) { command.rsh(value); nil },
+      filter: ->(command : Command, _on : Bool, value : String?) {
+        command.rules.add(value.to_s, Core::RuleType::None, delimiter: command.rule_delimiter)
+        nil
+      },
+      exclude: ->(command : Command, _on : Bool, value : String?) {
+        command.rules.add(value.to_s, Core::RuleType::Exclude, delimiter: command.rule_delimiter)
+        nil
+      },
+      include: ->(command : Command, _on : Bool, value : String?) {
+        command.rules.add(value.to_s, Core::RuleType::Include, delimiter: command.rule_delimiter)
+        nil
+      },
+      exclude_from: ->(command : Command, _on : Bool, value : String?) {
+        command.rules.add_file(value.to_s, Core::RuleType::Exclude,
+          delimiter: command.rule_delimiter)
+        nil
+      },
+      include_from: ->(command : Command, _on : Bool, value : String?) {
+        command.rules.add_file(value.to_s, Core::RuleType::Include,
+          delimiter: command.rule_delimiter)
+        nil
+      },
+      files_from: ->(command : Command, _on : Bool, value : String?) {
+        command.files_from_path = value.to_s
+        nil
+      },
+      block_size: ->(command : Command, _on : Bool, value : String?) {
+        command.block_size = Command.size("--block-size", value)
+        nil
+      },
+      bwlimit: ->(command : Command, _on : Bool, value : String?) {
+        command.bwlimit = Command.size("--bwlimit", value)
+        nil
+      },
+      max_size: ->(command : Command, _on : Bool, value : String?) {
+        command.max_size = Command.size("--max-size", value)
+        nil
+      },
+      min_size: ->(command : Command, _on : Bool, value : String?) {
+        command.min_size = Command.size("--min-size", value)
+        nil
+      },
+      max_delete: ->(command : Command, _on : Bool, value : String?) {
+        command.max_delete = Command.count("--max-delete", value)
+        nil
+      },
+      temp_dir: ->(command : Command, _on : Bool, value : String?) {
+        command.temp_dir = value
+        nil
+      },
+      rsync_path: ->(command : Command, _on : Bool, value : String?) {
+        command.remote_program = value
+        nil
+      },
+      backup_dir: ->(command : Command, _on : Bool, value : String?) {
+        command.backup_dir = value
+        nil
+      },
+      suffix: ->(command : Command, _on : Bool, value : String?) {
+        command.backup_suffix = value
+        nil
+      },
+      contimeout: ->(command : Command, _on : Bool, value : String?) {
+        command.connect_timeout = Command.count("--contimeout", value).to_i32
+        nil
+      },
+      compare_dest: ->(command : Command, _on : Bool, value : String?) {
+        command.basedir(value, Core::BaseMode::Compare, "--compare-dest")
+        nil
+      },
+      copy_dest: ->(command : Command, _on : Bool, value : String?) {
+        command.basedir(value, Core::BaseMode::Copy, "--copy-dest")
+        nil
+      },
+      link_dest: ->(command : Command, _on : Bool, value : String?) {
+        command.basedir(value, Core::BaseMode::Link, "--link-dest")
+        nil
+      },
+    }
+
+    # What the transfer will do, built once every word is read.
+    getter options : Core::Options = Core::Options.new
+
+    # The rules, in the order they were named: the order is the semantics.
+    getter rules : Core::Rules = Core::Rules.new
+
+    # How ssh is invoked, from `-e`: the program and the words after it.
+    property ssh : SshOptions = SshOptions.new
+
+    # `--files-from` path, or nil. "-" means standard input.
+    property files_from_path : String? = nil
+
+    # `-v` minus a `-q`, in openrsync's spelling: a level below zero asks the
+    # peer for `-q`.
+    property verbose : Int32 = 0
+
+    # What this side prints when the transfer ends, and how.
+    property? stats : Bool = false
+    property? progress : Bool = false
+    property? itemize : Bool = false
+
+    # `-h`/`--help` and `-V`/`--version`, which stop before any transfer.
+    property? help : Bool = false
+    property? version : Bool = false
+
+    # The operands, in the order given: sources and then the sink.
+    getter operands : Array(String) = [] of String
+
+    # The plain switches, by the options record's own field names.
+    getter flags : Hash(Symbol, Bool) = Hash(Symbol, Bool).new(false)
+
+    # The values that are not plain switches, kept until `finish` builds the
+    # record out of all of them.
+    property delete_mode : Core::DeleteMode = Core::DeleteMode::None
+    property dry_run : Core::DryRun = Core::DryRun::Disabled
+    property numeric_ids : Core::NumericIds = Core::NumericIds::Off
+    property ipf : Int32 = 0
+    property filesystem_count : Int32 = 0
+    property block_size : Int64 = 0_i64
+    property bwlimit : Int64 = 0_i64
+    property max_size : Int64 = -1_i64
+    property min_size : Int64 = -1_i64
+    property max_delete : Int64 = 0_i64
+    property temp_dir : String? = nil
+    property remote_program : String? = nil
+    property backup_dir : String? = nil
+    property backup_suffix : String? = nil
+    property connect_timeout : Int32? = nil
+    property? cvs : Bool = false
+
+    @basedir : Array(String) = [] of String
+    @base_mode : Core::BaseMode = Core::BaseMode::Off
+    @rsh_program : String = "ssh"
+    @rsh_words : Array(String) = [] of String
+
+    def self.parse(words : Array(String)) : Command
+      command = new
+      command.parse(words)
+      command
+    end
+
+    # Reads every word. A word after `--`, the bare `-` (standard input) and
+    # anything that does not start with a dash are operands.
+    def parse(words : Array(String)) : Nil
+      index = 0
+      operands_only = false
+      while index < words.size
+        word = words[index]
+        index += 1
+
+        if operands_only
+          @operands << word
+        elsif word == "--"
+          operands_only = true
+        elsif word == "-" || !word.starts_with?('-')
+          @operands << word
+        elsif word.starts_with?("--")
+          index = parse_long(word, words, index)
+        else
+          index = parse_short(word, words, index)
+        end
+      end
+
+      finish
+    end
+
+    # A long switch, `--name` or `--name=value`. A value key takes the next
+    # word when the value is not attached, the way getopt_long does.
+    private def parse_long(word : String, words : Array(String), index : Int32) : Int32
+      body = word[2..]
+      if equals = body.index('=')
+        name = body[0...equals]
+        inline = body[(equals + 1)..]
+      else
+        name = body
+        inline = nil
+      end
+      spec = LONG[name]?
+      raise UsageError.new("unknown option --#{name}") if spec.nil?
+
+      key, on = spec
+      value =
+        if VALUE_KEYS.includes?(key)
+          if inline
+            inline
+          else
+            raise UsageError.new("--#{name} needs a value") if index >= words.size
+            words[index].tap { index += 1 }
+          end
+        else
+          raise UsageError.new("--#{name} takes no value") if inline
+          nil
+        end
+
+      apply(key, value, on)
+      index
+    end
+
+    # A cluster of short switches, `-av`, `-B1024`, `-e program`. The first
+    # value key ends the cluster: the rest of the word is its value, or the next
+    # word is when there is no rest.
+    private def parse_short(word : String, words : Array(String), index : Int32) : Int32
+      position = 1
+      while position < word.size
+        char = word[position]
+        position += 1
+        key = SHORT[char]?
+        raise UsageError.new("unknown option -#{char}") if key.nil?
+
+        unless VALUE_KEYS.includes?(key)
+          apply(key, nil, true)
+          next
+        end
+
+        value =
+          if position < word.size
+            word[position..].tap { position = word.size }
+          else
+            raise UsageError.new("-#{char} needs a value") if index >= words.size
+            words[index].tap { index += 1 }
+          end
+        apply(key, value, true)
+      end
+      index
+    end
+
+    # A plain switch is one hash entry; everything else is a setter, so a bad
+    # key is a bug here rather than a silently ignored word.
+    private def apply(key : Symbol, value : String?, on : Bool) : Nil
+      if FLAG_KEYS.includes?(key)
+        @flags[key] = on
+        return
+      end
+
+      setter = SETTERS[key]?
+      raise UsageError.new("unhandled option #{key}") if setter.nil?
+      setter.call(self, on, value)
+    end
+
+    # Builds the pieces that only make sense once every word is read: the
+    # options record, the ssh record from `-e` and `--contimeout`, and the CVS
+    # rules, which openrsync adds after the loop so they come after every other
+    # rule.
+    private def finish : Nil
+      @options = Core::Options.new(
+        rsync_path: @remote_program,
+        ssh_prog: nil,
+        temp_dir: @temp_dir,
+        backup_dir: @backup_dir,
+        backup_suffix: @backup_suffix,
+        out_format: nil,
+        basedir: @basedir,
+        alt_base_mode: @base_mode,
+        del: @delete_mode,
+        dry_run: @dry_run,
+        numeric_ids: @numeric_ids,
+        ipf: @ipf,
+        one_file_system: @filesystem_count,
+        max_size: @max_size,
+        min_size: @min_size,
+        max_delete: @max_delete,
+        bwlimit: @bwlimit,
+        block_size: @block_size,
+        backup_suffix_given: !@backup_suffix.nil?,
+        backup: @flags[:backup],
+        bit8: @flags[:bit8],
+        checksum: @flags[:checksum],
+        compress: false,
+        copy_dirlinks: @flags[:copy_dirlinks],
+        copy_links: @flags[:copy_links],
+        copy_unsafe_links: @flags[:copy_unsafe_links],
+        del_excl: @flags[:del_excl],
+        devices: @flags[:devices],
+        force_delete: @flags[:force_delete],
+        from0: @flags[:from0],
+        files_from: !@files_from_path.nil?,
+        hard_links: @flags[:hard_links],
+        ignore_errors: @flags[:ignore_errors],
+        ignore_existing: @flags[:ignore_existing],
+        ignore_non_existing: @flags[:ignore_non_existing],
+        ignore_times: @flags[:ignore_times],
+        keep_dirlinks: @flags[:keep_dirlinks],
+        noimpdirs: @flags[:noimpdirs],
+        omit_dir_times: @flags[:omit_dir_times],
+        omit_link_times: @flags[:omit_link_times],
+        partial: @flags[:partial],
+        preserve_gids: @flags[:preserve_gids],
+        preserve_links: @flags[:preserve_links],
+        preserve_perms: @flags[:preserve_perms],
+        preserve_times: @flags[:preserve_times],
+        preserve_uids: @flags[:preserve_uids],
+        recursive: @flags[:recursive],
+        relative: @flags[:relative],
+        safe_links: @flags[:safe_links],
+        size_only: @flags[:size_only],
+        sparse: @flags[:sparse],
+        specials: @flags[:specials],
+        update: @flags[:update],
+        whole_file: @flags[:whole_file],
+      )
+
+      @ssh = SshOptions.new(program: @rsh_program, extra_args: @rsh_words,
+        connect_timeout: @connect_timeout)
+      return unless @cvs
+
+      @rules.add("-C")
+      @rules.add(":C")
+    end
+
+    # `-e`, split on runs of spaces and tabs into one argv element each, the
+    # way the core splits the same string: no shell quoting, so a word with a
+    # space has to come through a wrapper script rather than here.
+    # Public because the setters table calls it: a proc cannot call a private
+    # method of the instance it is given.
+    def rsh(value : String?) : Nil
+      words = value.to_s.split(/[ \t]+/).reject(&.empty?)
+      raise UsageError.new("-e needs a remote shell command") if words.empty?
+
+      @rsh_program = words.first
+      @rsh_words = words[1..]
+    end
+
+    # `--xxx-dest` directories share one `Options#basedir`, so mixing the
+    # families would silently change what the earlier ones meant.
+    def basedir(value : String?, mode : Core::BaseMode, name : String) : Nil
+      if @base_mode != Core::BaseMode::Off && @base_mode != mode
+        raise UsageError.new("#{name} cannot be combined with another --xxx-dest family")
+      end
+
+      @basedir << value.to_s
+      @base_mode = mode
+    end
+
+    # The delimiter a rule line was read with, which is `-0`'s state at that
+    # point on the command line, as openrsync reads it.
+    def rule_delimiter : Char
+      @flags[:from0] ? '\0' : '\n'
+    end
+
+    # A byte count the way rsync's size options read one: a number, optionally
+    # fractional, optionally followed by b/k/m/g/t/p (powers of 1024) and an
+    # optional trailing `ib`.
+    def self.size(option : String, value : String?) : Int64
+      text = value.to_s
+      match = text.match(/\A(\d+(?:\.\d+)?)([bBkKmMgGtTpP])?(?:i?[bB])?\z/)
+      raise UsageError.new("#{option}: #{text.inspect} is not a size") if match.nil?
+
+      scale = case match[2]?.try(&.downcase)
+              when "k" then 1024_i64
+              when "m" then 1024_i64 ** 2
+              when "g" then 1024_i64 ** 3
+              when "t" then 1024_i64 ** 4
+              when "p" then 1024_i64 ** 5
+              else          1_i64
+              end
+      (match[1].to_f * scale).to_i64
+    end
+
+    # A plain count, `--max-delete` and `--contimeout` being counts of things
+    # rather than sizes.
+    def self.count(option : String, value : String?) : Int64
+      text = value.to_s
+      number = text.to_i64?
+      raise UsageError.new("#{option}: #{text.inspect} is not a number") if number.nil?
+      raise UsageError.new("#{option}: #{text.inspect} is negative") if number < 0
+
+      number
+    end
+  end
+end

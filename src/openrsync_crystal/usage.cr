@@ -1,0 +1,72 @@
+module OpenRsyncCrystal
+  # The usage text, in openrsync's shape: the switches this command implements,
+  # named the way openrsync names them.
+  module Usage
+    extend self
+
+    TEXT = <<-TEXT
+      usage: openrsync-crystal [options] source ... directory
+
+      The remote end is `[user@]host:path`; it is reached with ssh, which is
+      `-e` and `--contimeout`'s business. A remote directory is a push and a
+      remote source is a pull. rsync daemon mode (`rsync://`, `host::module`)
+      is not supported.
+
+      \t[--archive, -a]                  same as -rlptgoD
+      \t[--backup, -b]
+      \t[--backup-dir=dir]
+      \t[--block-size=size, -B size]
+      \t[--bwlimit=limit]
+      \t[--checksum, -c]
+      \t[--compare-dest=dir] [--copy-dest=dir] [--link-dest=dir]
+      \t[--contimeout=seconds]
+      \t[--copy-dirlinks, -k]
+      \t[--copy-links, -L]
+      \t[--copy-unsafe-links]
+      \t[--cvs-exclude, -C]
+      \t[--delete] [--del] [--delete-before] [--delete-during]
+      \t[--delete-delay] [--delete-after] [--delete-excluded]
+      \t[--devices] [--specials] [-D]
+      \t[--dry-run, -n]
+      \t[--exclude=pattern] [--exclude-from=file]
+      \t[--filter=rule, -f rule] [--include=pattern] [--include-from=file]
+      \t[--files-from=file]
+      \t[--force]
+      \t[--from0, -0]
+      \t[--group, -g]
+      \t[--hard-links, -H]
+      \t[--ignore-errors] [--ignore-existing] [--ignore-non-existing]
+      \t[--ignore-times, -I]
+      \t[--ipv4, -4] [--ipv6, -6]
+      \t[--itemize-changes, -i]
+      \t[--keep-dirlinks, -K]
+      \t[--links, -l]
+      \t[--max-delete=count] [--max-size=size] [--min-size=size]
+      \t[--no-implied-dirs] [--numeric-ids]
+      \t[--one-file-system, -x]
+      \t[--omit-dir-times, -O] [--omit-link-times, -J]
+      \t[--owner, -o] [--perms, -p]
+      \t[--partial] [-P]
+      \t[--progress]
+      \t[--quiet, -q] [--verbose, -v]
+      \t[--relative, -R]
+      \t[--recursive, -r]
+      \t[--rsh=program, -e program]
+      \t[--rsync-path=program]
+      \t[--safe-links] [--size-only] [--sparse, -S]
+      \t[--stats]
+      \t[--suffix=suffix] [--temp-dir=dir, -T dir]
+      \t[--times, -t] [--update, -u] [--whole-file, -W]
+      \t[--help, -h] [--version, -V]
+      \t[--no-times] [--no-perms] [--no-links] [--no-group] [--no-owner]
+      \t[--no-devices] [--no-specials] [--no-recursive] [--no-relative]
+      \t[--no-whole-file] [--no-partial]
+
+      Compression (`-z`) and rsync daemon mode are not implemented.
+      TEXT
+
+    def text : String
+      TEXT
+    end
+  end
+end

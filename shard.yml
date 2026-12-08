@@ -1,0 +1,35 @@
+name: openrsync-crystal
+version: 0.1.0
+
+description: |
+  The rsync-style command for the openrsync Crystal port: parses the command
+  line, decides which side is remote, and drives the core's sender or receiver
+  over the ssh transport. The protocol and the ssh invocation stay in their
+  own shards; this one owns argv.
+
+authors:
+  - Weirdbricks Contributors
+
+crystal: ">= 1.21.0"
+
+license: ISC
+
+targets:
+  openrsync-crystal:
+    main: src/cli.cr
+
+dependencies:
+  openrsync-crystal-core:
+    github: weirdbricks/openrsync-crystal-core
+    branch: main
+  openrsync-crystal-ssh:
+    github: weirdbricks/openrsync-crystal-ssh
+    branch: main
+
+development_dependencies:
+  ameba:
+    github: crystal-ameba/ameba
+    version: "1.7.0"
+  minitest:
+    github: weirdbricks/minitest.cr
+    tag: v1.8.2-weirdbricks.1

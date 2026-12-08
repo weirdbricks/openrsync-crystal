@@ -1,0 +1,160 @@
+module OpenRsyncCrystal
+  # Runs one transfer: decides which end is remote, which role that makes us,
+  # and drives the core over the ssh transport.
+  #
+  # There are two ways to be remote -- a remote sink is a push and a remote
+  # source is a pull -- and no third: the core is a client, so both ends being
+  # local has no peer to talk to and is refused rather than emulated.
+  class Transfer
+    # Status rsync gives a transfer that could not move everything, which is
+    # what a receiver counting failed entries reports.
+    PARTIAL = 23
+
+    def initialize(@command : Command, @output : IO = STDOUT, @diagnostics : IO = STDERR)
+      @stats = Core::TransferStats.new
+      @errors = 0_i64
+    end
+
+    def run : Int32
+      sources, sink = operands
+      source_ends = sources.map { |word| Endpoint.parse(word) }
+      sink_end = Endpoint.parse(sink)
+      remote = source_ends.select(&.remote?)
+
+      mode, host = mode_and_host(source_ends, sink_end, remote)
+      check_itemize(mode)
+      names = names_for(sources)
+
+      started = Time.instant
+      status =
+        case mode
+        when :sender then push(host, sink_end.path, source_ends, names)
+        else              pull(host, source_ends.map(&.path), sink_end.path, names)
+        end
+      report(started)
+      status
+    end
+
+    # The last operand is the sink and the rest are sources, as `fargs_parse()`
+    # reads them. A remote sink makes us the sender; a remote source makes us
+    # the receiver; two remote ends have no peer in between.
+    private def operands : {Array(String), String}
+      words = @command.operands
+      if words.size < 2
+        raise UsageError.new("a source and a destination are required")
+      end
+
+      {words[0..-2], words.last}
+    end
+
+    private def mode_and_host(source_ends : Array(Endpoint), sink_end : Endpoint,
+                              remote : Array(Endpoint)) : {Symbol, String}
+      if sink_end.remote? && !remote.empty?
+        raise UsageError.new("both source and destination cannot be remote")
+      end
+
+      if sink_end.remote?
+        check_same_host(remote + [sink_end], sink_end.target)
+        return {:sender, sink_end.target}
+      end
+
+      if remote.empty?
+        raise UsageError.new(
+          "both ends are local, and this command has no local peer yet: name one " \
+          "end as host:path to run it over ssh")
+      end
+
+      unless remote.size == source_ends.size
+        raise UsageError.new("a pull cannot mix remote and local sources")
+      end
+
+      host = remote.first.target
+      check_same_host(remote, host)
+      {:receiver, host}
+    end
+
+    # One ssh command reaches one host, so every remote operand has to name the
+    # same destination; openrsync refuses the mixture the same way.
+    private def check_same_host(ends : Array(Endpoint), host : String) : Nil
+      ends.each do |endpoint|
+        next if endpoint.target == host
+
+        raise UsageError.new(
+          "different remote host: #{endpoint.target} (the transfer runs on #{host})")
+      end
+    end
+
+    # `-i` is the receiving side's report, and a remote receiver never reaches
+    # this process's stdout: the core has no channel for the peer's log lines
+    # at protocol 27, so a push would silently itemize nothing.
+    private def check_itemize(mode : Symbol) : Nil
+      return unless mode == :sender && @command.itemize?
+
+      raise UsageError.new(
+        "-i itemizes the receiving side, which a remote receiver cannot report yet")
+    end
+
+    # `--files-from` names are relative to one source directory, so the option
+    # only makes sense with exactly one.
+    private def names_for(sources : Array(String)) : Array(Core::FilesFrom::Name)?
+      path = @command.files_from_path
+      return if path.nil?
+
+      if sources.size != 1
+        raise UsageError.new("--files-from needs exactly one source")
+      end
+
+      Core::FilesFrom.read_file(path, @command.options.from_delimiter)
+    end
+
+    private def push(host : String, sink : String, source_ends : Array(Endpoint),
+                     names : Array(Core::FilesFrom::Name)?) : Int32
+      options = @command.options
+      outcome = SshTransport.connect(options, :sender,
+        host: host, ssh: @command.ssh, sink: sink,
+        verbose: @command.verbose, stderr_sink: @diagnostics) do |session|
+        sender = Core::Sender.new(session, options, source_ends.map(&.path),
+          @command.rules, names)
+        sender.progress = Core::Progress.new(@output) if @command.progress?
+        sender.run
+        @stats = sender.stats
+      end
+
+      finish(outcome)
+    end
+
+    private def pull(host : String, remote_sources : Array(String), sink : String,
+                     names : Array(Core::FilesFrom::Name)?) : Int32
+      options = @command.options
+      outcome = SshTransport.connect(options, :receiver,
+        host: host, ssh: @command.ssh, sources: remote_sources,
+        verbose: @command.verbose, stderr_sink: @diagnostics) do |session|
+        receiver = Core::Receiver.new(session, options, sink, @command.rules, names)
+        receiver.itemize_io = @output if @command.itemize?
+        receiver.progress = Core::Progress.new(@output) if @command.progress?
+        receiver.run
+        @stats = receiver.stats
+        @errors = receiver.errors
+      end
+
+      finish(outcome)
+    end
+
+    # ssh's status is the peer's own once a session was established, so it is
+    # passed through; only the entries this side could not move turn a good
+    # run into a partial one.
+    private def finish(outcome : OpenRsyncCrystalSsh::Outcome) : Int32
+      return outcome.status unless outcome.status.zero?
+      return PARTIAL unless @errors.zero?
+
+      0
+    end
+
+    private def report(started : Time::Instant) : Nil
+      return unless @command.stats?
+
+      @stats.report(@output)
+      @stats.summary(@output, Time.instant - started)
+    end
+  end
+end

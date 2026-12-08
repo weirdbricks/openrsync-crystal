@@ -1,0 +1,103 @@
+# AGENTS.md
+
+Guidance for AI agents working in this repository.
+
+## What this project is
+
+`openrsync-crystal` is the rsync-style command for the openrsync Crystal port.
+It parses argv, decides which end is remote and which role that makes us, and
+drives [`openrsync-crystal-core`][core]'s sender or receiver over
+[`openrsync-crystal-ssh`][ssh]. It is one shard of a larger workspace; the plan
+lives at `../OPENRSYNC_PLAN.md` and is the source of truth for phases, gates and
+scope.
+
+## Hard rules
+
+- **Argv only.** The protocol, the file list, the checksums and the remote
+  `rsync --server` command line and its quoting live in the core. The `ssh`
+  invocation - its program, `-p`/`-l`/`-i`/`-o` words and stderr handling - lives
+  in the ssh shard. Nothing here may build either of them; this shard maps
+  switches onto the core's `Options` and the ssh shard's `Options`, and picks
+  the direction.
+- **The core's `Options` is the vocabulary.** A new switch is a new key in
+  `Command::SHORT`/`LONG` and, if it is more than one `Options` field, a body in
+  `Command::SETTERS`. Do not add flags by hand somewhere else, and do not
+  invent option semantics the core does not implement - refuse them.
+- **Refuse, do not silently ignore.** An unimplemented rsync switch is an
+  unknown-option error, not a no-op. `-z`, daemon forms (`rsync://`,
+  `host::module`), both-ends-remote, mixed remote and local sources, and a push
+  with `-i` all have explicit refusals.
+- **No local-to-local.** The core is a client: both roles expect a real peer
+  that reads the rule list and writes the closing stats, so two of our halves
+  cannot talk to each other. Both ends local is refused by name.
+- **No `# ameba:disable`, no exclusions.** The hook enforces this.
+- **Exit statuses are rsync's.** 0 ok, 1 syntax, 2 protocol, 23 partial, 255
+  ssh, anything else passed through from the peer. Keep them in `CLI`.
+
+## Commands
+
+The suite spawns stock `rsync` as the reference peer, so it must be on `PATH`.
+
+```sh
+shards install                             # once per clone
+make -C lib/ameba                          # builds lib/ameba/bin/ameba, once
+crystal run spec/all_spec.cr               # full suite (minitest fork)
+crystal run spec/all_spec.cr -- --seed 42  # reproduce a random order
+lib/ameba/bin/ameba --no-color             # must be fully clean
+crystal tool format --check src spec
+shards build                               # bin/openrsync-crystal
+```
+
+Tests use `weirdbricks/minitest.cr` (`v1.8.2-weirdbricks.1`, bumped together
+with krikri), **not** std `Spec`. minitest registers tests in-process and runs
+them from an `at_exit` hook, so a new spec file has to be required from
+`spec/all_spec.cr`.
+
+`CLI.run(words, output, diagnostics)` takes both streams, so a spec captures
+them with `IO::Memory` and never touches a real terminal.
+
+The real-host check is opt-in:
+
+```sh
+OPENRSYNC_SSH_HOST=root@example.org OPENRSYNC_SSH_PORT=2222 \
+  OPENRSYNC_SSH_IDENTITY=/path/to/key OPENRSYNC_SSH_PATH=/tmp \
+  crystal run spec/all_spec.cr
+```
+
+When no remote host is at hand, the ssh shard's
+`openrsync-crystal-ssh/spec/support/local_sshd.sh` starts stock rsync and an
+sshd in a container on `127.0.0.1` and prints the exports to run the spec with.
+
+## Gates
+
+`git config core.hooksPath .githooks` enables the pre-commit hook: ameba over
+the whole repo plus a warning-free `crystal build --no-codegen` of
+`src/openrsync_crystal.cr` and `spec/all_spec.cr`. No exclusions, no inline
+`# ameba:disable`, deprecations included. The hook is bash; Crystal is used for
+everything else.
+
+## How the suite reaches a remote end
+
+`spec/transfer_spec.cr` runs a stand-in program through `-e`: it takes the host
+in `$1`, shifts it away and hands the remaining words to `/bin/sh -c`, which is
+what ssh does with a remote command. The stand-in also lets the specs run a
+stock `rsync --server` locally, so push, pull, quoting, rules and
+`--files-from` are all checked without a network. `spec/real_ssh_spec.cr` does
+the same over a real ssh session when a host is named, and compares trees by
+path and content only, because a real host may disagree about permissions.
+
+## Deliberate divergences from the C
+
+- **`-h` is the usage.** openrsync's `-h` prints the usage and rsync's means
+  human-readable; this command follows openrsync because it does not implement
+  human-readable sizes.
+- **`-i` is refused on a push.** The itemized line is the receiving side's
+  report, and at protocol 27 the core has no channel for the peer's log lines,
+  so a push would silently print nothing.
+- **A `--files-from` list is read by the CLI.** The core takes the parsed
+  names; which file they came from is argv's business.
+- **`-e` is one word here too.** The shell has to quote it, exactly as
+  openrsync expects, because the core splits it the same way.
+
+[core]: https://github.com/weirdbricks/openrsync-crystal-core
+[ssh]: https://github.com/weirdbricks/openrsync-crystal-ssh

@@ -1,0 +1,19 @@
+openrsync-crystal
+
+The rsync-style command for the openrsync Crystal port. It is part of the
+openrsync-crystal family and is not affiliated with, or endorsed by, the
+openrsync authors.
+
+This shard is original Crystal code. The grammar of the command line it
+accepts and the way it turns the operands into a mode -- `host:path` is a
+remote end, a remote sink means sending, a remote source means receiving --
+follow openrsync's `main.c` (`fargs_parse()`) and `fargs.c`, whose copyright
+holders are:
+
+  Copyright (c) 2019, Kristaps Dzonsons <kristaps@bsd.lv>
+  Copyright (c) 2024, Klara, Inc.
+
+The protocol, the remote `rsync --server` command line and the ssh invocation
+are not here: they belong to openrsync-crystal-core and
+openrsync-crystal-ssh. The core's NOTICE reproduces every upstream notice the
+ported files carry.

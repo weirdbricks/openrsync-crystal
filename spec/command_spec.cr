@@ -1,0 +1,252 @@
+require "./spec_helper"
+
+class CommandTest < Minitest::Test
+  def test_a_flagless_command_line_sets_nothing
+    command = Command.parse(%w[src/ example.org:/dest])
+
+    options = command.options
+    refute options.recursive
+    refute options.preserve_links
+    refute options.preserve_perms
+    refute options.preserve_times
+    refute options.checksum
+    assert_equal 0, command.verbose
+    refute command.stats?
+    refute command.progress?
+    refute command.itemize?
+    assert_equal ["src/", "example.org:/dest"], command.operands
+  end
+
+  # `-a` is openrsync's expansion, which keeps `-g` and `-o` in it.
+  def test_archive_expands_to_the_openrsync_set
+    options = Command.parse(%w[-a src/ dest]).options
+
+    assert options.recursive
+    assert options.preserve_links
+    assert options.preserve_perms
+    assert options.preserve_times
+    assert options.preserve_gids
+    assert options.preserve_uids
+    assert options.devices
+    assert options.specials
+    refute options.hard_links
+  end
+
+  # The negations exist so a later word can take back what `-a` set.
+  def test_a_negation_undoes_an_earlier_flag
+    options = Command.parse(%w[-a --no-perms --no-owner src/ dest]).options
+
+    assert options.recursive
+    refute options.preserve_perms
+    refute options.preserve_uids
+  end
+
+  def test_short_switches_cluster
+    command = Command.parse(%w[-avv src/ dest])
+
+    assert command.options.recursive
+    assert command.options.preserve_links
+    assert_equal 2, command.verbose
+  end
+
+  def test_quiet_is_a_negative_verbose
+    assert_equal(-1, Command.parse(%w[-q src/ dest]).verbose)
+  end
+
+  def test_a_counted_flag_counts
+    assert_equal 2, Command.parse(%w[-x -x src/ dest]).options.one_file_system
+  end
+
+  # `-e` is one word that is split into ssh's argv, which is why the shell has
+  # to quote it for us; runs of spaces and tabs are one separator.
+  def test_the_remote_shell_command_is_split_into_words
+    command = Command.parse(["-e", "ssh -p\t2222  -C", "src/", "dest"])
+
+    assert_equal "ssh", command.ssh.program
+    assert_equal ["-p", "2222", "-C"], command.ssh.extra_args
+  end
+
+  def test_the_remote_shell_defaults_to_ssh
+    assert_equal "ssh", Command.parse(%w[src/ dest]).ssh.program
+  end
+
+  def test_an_empty_remote_shell_command_is_refused
+    assert_raises(UsageError) { Command.parse(["-e", "   ", "src/", "dest"]) }
+  end
+
+  def test_a_value_can_be_attached_to_a_short_switch
+    assert_equal 1024_i64, Command.parse(%w[-B1024 src/ dest]).options.block_size
+  end
+
+  def test_a_value_can_be_the_next_word
+    assert_equal 1024_i64, Command.parse(%w[-B 1024 src/ dest]).options.block_size
+  end
+
+  def test_sizes_take_rsync_suffixes
+    options = Command.parse(%w[--max-size=2k --min-size=1M src/ dest]).options
+
+    assert_equal 2048_i64, options.max_size
+    assert_equal 1_048_576_i64, options.min_size
+  end
+
+  def test_a_fractional_rate_is_a_rate
+    assert_equal 1_572_864_i64, Command.parse(%w[--bwlimit=1.5m src/ dest]).options.bwlimit
+  end
+
+  def test_a_bad_size_is_refused
+    error = assert_raises(UsageError) { Command.parse(%w[--max-size=wide src/ dest]) }
+
+    assert_includes error.message.to_s, "is not a size"
+  end
+
+  def test_max_delete_is_a_count
+    assert_equal 5_i64, Command.parse(%w[--max-delete=5 src/ dest]).options.max_delete
+  end
+
+  def test_a_negative_count_is_refused
+    assert_raises(UsageError) { Command.parse(%w[--max-delete=-1 src/ dest]) }
+  end
+
+  def test_an_exclude_pattern_becomes_a_rule
+    command = Command.parse(%w[--exclude=*.tmp src/ dest])
+
+    assert_equal 1, command.rules.rules.size
+    assert_equal Core::RuleType::Exclude, command.rules.rules.first.type
+  end
+
+  def test_an_include_pattern_becomes_a_rule
+    command = Command.parse(%w[--include=*.keep src/ dest])
+
+    assert_equal Core::RuleType::Include, command.rules.rules.first.type
+  end
+
+  def test_a_filter_rule_is_a_rule_line
+    command = Command.parse(["-f", "- sub/deep/", "src/", "dest"])
+
+    assert_equal Core::RuleType::Exclude, command.rules.rules.first.type
+    assert_equal "sub/deep", command.rules.rules.first.pattern
+  end
+
+  def test_a_missing_rule_file_is_refused
+    assert_raises(Core::FilterError) do
+      Command.parse(["--exclude-from", "/nonexistent/rules", "src/", "dest"])
+    end
+  end
+
+  # `-C` adds its rules after the loop, so the ignore list comes after every
+  # rule the caller named, as openrsync's does.
+  def test_cvs_exclude_adds_its_rules_last
+    command = Command.parse(%w[-C --exclude=*.tmp src/ dest])
+
+    assert_equal "*.tmp", command.rules.rules.first.pattern
+    assert command.rules.rules.size > 1
+  end
+
+  def test_files_from_names_the_file_and_the_switch
+    command = Command.parse(["--files-from=list.txt", "src/", "dest"])
+
+    assert_equal "list.txt", command.files_from_path
+    assert command.options.files_from
+  end
+
+  def test_files_from_without_a_list_is_nothing
+    assert_nil Command.parse(%w[src/ dest]).files_from_path
+  end
+
+  def test_partial_and_progress_come_together
+    command = Command.parse(%w[-P src/ dest])
+
+    assert command.options.partial
+    assert command.progress?
+  end
+
+  def test_itemize_and_stats_are_the_reports_this_side_asks_for
+    command = Command.parse(%w[-i --stats src/ dest])
+
+    assert command.itemize?
+    assert command.stats?
+  end
+
+  def test_each_delete_timing_sets_its_mode
+    assert_equal Core::DeleteMode::Unspecified, Command.parse(%w[--delete src/ dest]).options.del
+    assert_equal Core::DeleteMode::Before, Command.parse(%w[--delete-before src/ dest]).options.del
+    assert_equal Core::DeleteMode::During, Command.parse(%w[--delete-during src/ dest]).options.del
+    assert_equal Core::DeleteMode::Delay, Command.parse(%w[--delete-delay src/ dest]).options.del
+    assert_equal Core::DeleteMode::After, Command.parse(%w[--delete-after src/ dest]).options.del
+  end
+
+  def test_numeric_ids_is_the_full_mode
+    assert_equal Core::NumericIds::Full, Command.parse(%w[--numeric-ids src/ dest]).options.numeric_ids
+  end
+
+  def test_dry_run_sends_no_file_at_all
+    assert_equal Core::DryRun::Full, Command.parse(%w[-n src/ dest]).options.dry_run
+  end
+
+  def test_a_suffix_remembers_that_it_was_named
+    options = Command.parse(%w[--suffix=.old src/ dest]).options
+
+    assert_equal ".old", options.backup_suffix
+    assert options.backup_suffix_given
+  end
+
+  def test_base_directories_share_one_family
+    options = Command.parse(["--link-dest=/a", "--link-dest=/b", "src/", "dest"]).options
+
+    assert_equal Core::BaseMode::Link, options.alt_base_mode
+    assert_equal ["/a", "/b"], options.basedir
+  end
+
+  def test_two_base_families_cannot_be_mixed
+    error = assert_raises(UsageError) do
+      Command.parse(["--compare-dest=/a", "--link-dest=/b", "src/", "dest"])
+    end
+
+    assert_includes error.message.to_s, "cannot be combined"
+  end
+
+  def test_compression_is_refused_because_nothing_is_compressed
+    error = assert_raises(UsageError) { Command.parse(%w[-z src/ dest]) }
+
+    assert_includes error.message.to_s, "not implemented"
+  end
+
+  def test_an_unknown_short_switch_is_refused
+    error = assert_raises(UsageError) { Command.parse(%w[-Q src/ dest]) }
+
+    assert_includes error.message.to_s, "unknown option -Q"
+  end
+
+  def test_an_unknown_long_switch_is_refused
+    error = assert_raises(UsageError) { Command.parse(%w[--frobnicate src/ dest]) }
+
+    assert_includes error.message.to_s, "unknown option --frobnicate"
+  end
+
+  def test_a_switch_that_takes_no_value_refuses_one
+    error = assert_raises(UsageError) { Command.parse(%w[--recursive=yes src/ dest]) }
+
+    assert_includes error.message.to_s, "takes no value"
+  end
+
+  def test_a_missing_value_at_the_end_is_refused
+    error = assert_raises(UsageError) { Command.parse(%w[src/ dest --exclude]) }
+
+    assert_includes error.message.to_s, "needs a value"
+  end
+
+  # Everything after `--` is an operand, even when it looks like a switch: a
+  # destination is allowed to begin with a dash, and ssh is the one that has to
+  # be told so.
+  def test_the_double_dash_ends_the_switches
+    command = Command.parse(%w[-a -- -weird dest])
+
+    assert command.options.recursive
+    assert_equal ["-weird", "dest"], command.operands
+  end
+
+  def test_help_and_version_stop_before_any_transfer
+    assert Command.parse(%w[--help]).help?
+    assert Command.parse(%w[-V]).version?
+  end
+end

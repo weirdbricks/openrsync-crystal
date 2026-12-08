@@ -1,0 +1,159 @@
+require "./spec_helper"
+
+# The command end to end, with a stand-in for ssh that joins the remote words
+# with spaces and hands them to a shell -- exactly what ssh does with a remote
+# command. The peer is stock rsync, so a passing spec means the protocol
+# survived the round trip, and nothing here needs a network.
+class TransferTest < Minitest::Test
+  include CLIHelpers
+  include TreeAssertions
+
+  # The stand-in runs as `<program> <host> <remote words...>`, so the host is
+  # `$1` and the rest is the command a remote login shell would run.
+  STAND_IN = "#!/bin/sh\nhost=\"$1\"; shift\nexec /bin/sh -c \"$*\"\n"
+
+  def test_a_push_reaches_stock_rsync_through_the_remote_shell
+    with_trees do |source, dest, program|
+      status, _, diagnostics = run_cli(
+        ["-a", "-e", program, "#{source}/", "host:#{dest}"])
+
+      assert_equal 0, status, diagnostics
+      assert_same_tree source, dest
+    end
+  end
+
+  def test_a_pull_reaches_stock_rsync_through_the_remote_shell
+    with_trees do |source, dest, program|
+      status, _, diagnostics = run_cli(
+        ["-a", "-e", program, "host:#{source}/", dest])
+
+      assert_equal 0, status, diagnostics
+      assert_same_tree source, dest
+    end
+  end
+
+  # The remote path is a remote word, so a space in it survives only because
+  # the core quoted it before the stand-in's shell split the command.
+  def test_a_remote_path_with_a_space_survives_the_split
+    with_trees do |source, dest, program|
+      spaced = "#{dest} with space"
+      status, _, diagnostics = run_cli(
+        ["-a", "-e", program, "#{source}/", "host:#{spaced}"])
+
+      assert_equal 0, status, diagnostics
+      assert_same_tree source, spaced
+    end
+  end
+
+  def test_an_exclusion_keeps_a_file_out_of_the_list
+    with_trees do |source, dest, program|
+      File.write(File.join(source, "skip.tmp"), "junk\n")
+      status, _, diagnostics = run_cli(
+        ["-a", "--exclude=*.tmp", "-e", program, "#{source}/", "host:#{dest}"])
+
+      assert_equal 0, status, diagnostics
+      assert File.exists?(File.join(dest, "hello.txt"))
+      refute File.exists?(File.join(dest, "skip.tmp"))
+    end
+  end
+
+  def test_files_from_sends_only_the_names_it_lists
+    with_trees do |source, dest, program|
+      list = File.join(File.dirname(source), "list.txt")
+      File.write(list, "hello.txt\n")
+
+      status, _, diagnostics = run_cli(
+        ["-a", "--files-from=#{list}", "-e", program, "#{source}/", "host:#{dest}"])
+
+      assert_equal 0, status, diagnostics
+      assert File.exists?(File.join(dest, "hello.txt"))
+      refute File.exists?(File.join(dest, "sub"))
+    end
+  end
+
+  def test_itemize_reports_the_receiving_side_of_a_pull
+    with_trees do |source, dest, program|
+      status, output, diagnostics = run_cli(
+        ["-a", "-i", "-e", program, "host:#{source}/", dest])
+
+      assert_equal 0, status, diagnostics
+      assert_includes output, "hello.txt"
+      assert_match(/^>f/, output)
+    end
+  end
+
+  def test_stats_reports_what_moved
+    with_trees do |source, dest, program|
+      status, output, _ = run_cli(
+        ["-a", "--stats", "-e", program, "#{source}/", "host:#{dest}"])
+
+      assert_equal 0, status
+      assert_includes output, "Number of files:"
+      assert_includes output, "sent "
+    end
+  end
+
+  # A peer that ran and then failed is its own status, not ours to rewrite:
+  # 255 is ssh's own failure and everything else is the remote's answer.
+  def test_a_peer_status_is_passed_through
+    with_trees do |source, dest, _|
+      failing = script(File.dirname(source), "#!/bin/sh\nexit 7\n")
+
+      status, _, _ = run_cli(["-a", "-e", failing, "#{source}/", "host:#{dest}"])
+
+      assert_equal 7, status
+    end
+  end
+
+  def test_an_ssh_style_failure_keeps_its_255
+    with_trees do |source, dest, _|
+      refusing = script(File.dirname(source),
+        "#!/bin/sh\necho 'Permission denied (publickey).' >&2\nexit 255\n")
+
+      status, _, diagnostics = run_cli(
+        ["-a", "-e", refusing, "#{source}/", "host:#{dest}"])
+
+      assert_equal 255, status
+      assert_includes diagnostics, "Permission denied"
+    end
+  end
+
+  # One scratch root per test, removed afterwards: the source, the sink and
+  # the stand-in share it so a failed transfer leaves nothing behind.
+  private def with_trees(&)
+    root = File.join(Dir.tempdir, "openrsync-cli-#{Random::Secure.hex(4)}")
+    source = File.join(root, "source")
+    dest = File.join(root, "dest")
+    Dir.mkdir_p(source)
+    Dir.mkdir_p(dest)
+    build_fixture(source)
+    program = script(root, STAND_IN)
+
+    begin
+      yield source, dest, program
+    ensure
+      FileUtils.rm_rf(root)
+    end
+  end
+
+  private def script(root : String, body : String) : String
+    path = File.join(root, "stand-in-#{Random::Secure.hex(3)}")
+    File.write(path, body)
+    File.chmod(path, 0o755)
+    path
+  end
+
+  private def build_fixture(root : String) : Nil
+    {
+      "hello.txt"         => "hello\n",
+      "empty.txt"         => "",
+      "sub/nested.txt"    => "nested line\n" * 64,
+      "sub/deep/more.txt" => "deeper\n" * 32,
+    }.each do |name, text|
+      path = File.join(root, name)
+      Dir.mkdir_p(File.dirname(path))
+      File.write(path, text)
+    end
+    File.symlink("hello.txt", File.join(root, "hello.link"))
+  end
+end
