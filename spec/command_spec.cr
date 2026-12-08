@@ -256,21 +256,59 @@ class CommandTest < Minitest::Test
     assert_includes error.message.to_s, "cannot compress"
   end
 
-  def test_only_zlibx_can_be_named_as_the_method
+  def test_every_method_rsync_knows_can_be_named
     assert Command.parse(%w[--compress-choice=zlibx src/ dest]).options.compress
+    assert Command.parse(%w[--compress-choice=zstd src/ dest]).options.compress
+    assert Command.parse(%w[--compress-choice=zlib src/ dest]).options.compress
     refute Command.parse(%w[--compress-choice=none src/ dest]).options.compress
   end
 
-  def test_the_legacy_zlib_method_is_refused_by_name
-    error = assert_raises(UsageError) { Command.parse(%w[--compress-choice=zlib src/ dest]) }
+  # lz4 is only accepted when the shared library it needs is installed, which
+  # is the same condition the negotiation uses to offer it.
+  def test_the_lz4_method_is_accepted_when_the_library_is_there
+    if Core::Lz4.available?
+      assert Command.parse(%w[--compress-choice=lz4 src/ dest]).options.compress
+    else
+      error = assert_raises(UsageError) { Command.parse(%w[--compress-choice=lz4 src/ dest]) }
 
-    assert_includes error.message.to_s, "legacy zlib"
+      assert_includes error.message.to_s, "liblz4"
+    end
   end
 
   def test_an_unknown_compression_method_is_refused
-    error = assert_raises(UsageError) { Command.parse(%w[--compress-choice=lz4 src/ dest]) }
+    error = assert_raises(UsageError) { Command.parse(%w[--compress-choice=brotli src/ dest]) }
 
-    assert_includes error.message.to_s, "not a method this port writes"
+    assert_includes error.message.to_s, "not a method rsync knows"
+  end
+
+  # `--compress-level` is a number rsync passes straight to the library, so
+  # any 32-bit value is accepted and only a non-number is refused. A number by
+  # itself turns compression on, exactly as rsync's parser does.
+  def test_a_compress_level_is_read_and_turns_compression_on
+    command = Command.parse(%w[--compress-level=9 src/ dest])
+
+    assert_equal 9, command.compress_level
+    assert command.compression?
+    assert command.options.compress
+    assert_equal 30, command.protocol
+  end
+
+  def test_a_negative_compress_level_is_kept_for_the_library_to_clamp
+    assert_equal(-1, Command.parse(%w[--compress-level=-1 src/ dest]).compress_level)
+  end
+
+  def test_a_word_that_is_not_a_compress_level_is_refused
+    error = assert_raises(UsageError) { Command.parse(%w[--compress-level=high src/ dest]) }
+
+    assert_includes error.message.to_s, "not a number"
+  end
+
+  # `--skip-compress` is a list, passed through untouched like rsync's.
+  def test_a_skip_compress_list_is_kept
+    command = Command.parse(%w[-z --skip-compress=gz/jpg src/ dest])
+
+    assert_equal "gz/jpg", command.skip_compress
+    assert_equal "gz/jpg", command.options.skip_compress
   end
 
   # `--protocol` picks the version this side announces; the default is the one

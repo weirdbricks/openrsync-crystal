@@ -111,6 +111,68 @@ class TransferTest < Minitest::Test
     end
   end
 
+  # The other two methods reach stock rsync through the CLI as well, and so do
+  # the level and the suffix list: the first two name a stream, the second two
+  # ride along with it.
+  def test_the_legacy_zlib_method_reaches_stock_rsync
+    with_trees do |source, dest, program|
+      status, _, diagnostics = run_cli(
+        ["-a", "--compress-choice=zlib", "-e", program,
+         "#{source}/", "host:#{dest}"])
+
+      assert_equal 0, status, diagnostics
+      assert_same_tree source, dest
+    end
+  end
+
+  def test_an_lz4_push_reaches_stock_rsync_when_the_library_is_there
+    skip "liblz4 is not installed" unless Core::Lz4.available?
+
+    with_trees do |source, dest, program|
+      status, _, diagnostics = run_cli(
+        ["-a", "--compress-choice=lz4", "-e", program,
+         "#{source}/", "host:#{dest}"])
+
+      assert_equal 0, status, diagnostics
+      assert_same_tree source, dest
+    end
+  end
+
+  def test_a_compress_level_reaches_stock_rsync
+    with_trees do |source, dest, program|
+      status, _, diagnostics = run_cli(
+        ["-a", "-z", "--compress-level=9", "-e", program,
+         "#{source}/", "host:#{dest}"])
+
+      assert_equal 0, status, diagnostics
+      assert_same_tree source, dest
+    end
+  end
+
+  # A zlib level of zero is "no compression" on both ends, so the flag pair
+  # still moves the tree unchanged.
+  def test_a_zero_compress_level_still_moves_the_tree
+    with_trees do |source, dest, program|
+      status, _, diagnostics = run_cli(
+        ["-a", "-z", "--compress-level=0", "-e", program,
+         "#{source}/", "host:#{dest}"])
+
+      assert_equal 0, status, diagnostics
+      assert_same_tree source, dest
+    end
+  end
+
+  def test_a_skip_compress_list_reaches_a_sending_peer
+    with_trees do |source, dest, program|
+      status, _, diagnostics = run_cli(
+        ["-a", "-z", "--skip-compress=gz/jpg", "-e", program,
+         "host:#{source}/", dest])
+
+      assert_equal 0, status, diagnostics
+      assert_same_tree source, dest
+    end
+  end
+
   def test_a_protocol_outside_the_range_is_a_syntax_error
     with_trees do |source, dest, program|
       status, _, diagnostics = run_cli(

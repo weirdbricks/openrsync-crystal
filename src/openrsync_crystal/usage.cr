@@ -18,7 +18,8 @@ module OpenRsyncCrystal
       \t[--block-size=size, -B size]
       \t[--bwlimit=limit]
       \t[--checksum, -c]
-      \t[--compress, -z] [--compress-choice=method]
+      \t[--compress, -z] [--compress-choice=method] [--compress-level=num]
+      \t[--skip-compress=list]
       \t[--compare-dest=dir] [--copy-dest=dir] [--link-dest=dir]
       \t[--contimeout=seconds]
       \t[--copy-dirlinks, -k]
@@ -64,8 +65,9 @@ module OpenRsyncCrystal
       \t[--no-devices] [--no-specials] [--no-recursive] [--no-relative]
       \t[--no-whole-file] [--no-partial]
 
-      Compression is zlibx only, and needs `--protocol` 30 or higher, which
-      `-z` raises the default to. rsync daemon mode is not implemented.
+      Compression is `zstd`, `lz4` (when liblz4 is installed), `zlibx` or the
+      legacy `zlib`, and needs `--protocol` 30 or higher, which `-z` raises the
+      default to. rsync daemon mode is not implemented.
       `--protocol` takes one of #{Core::Session::SUPPORTED_MIN}..#{Core::Session::SUPPORTED_MAX}
       and the two ends settle on the lower of their announcements; without it
       this side announces #{Core::Session::DEFAULT_PROTOCOL}, or 30 when `-z` asks

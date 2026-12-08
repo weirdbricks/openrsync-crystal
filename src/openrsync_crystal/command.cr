@@ -19,7 +19,8 @@ module OpenRsyncCrystal
       :rsh, :filter, :exclude, :include, :exclude_from, :include_from,
       :files_from, :block_size, :temp_dir, :max_delete, :max_size, :min_size,
       :bwlimit, :rsync_path, :backup_dir, :suffix, :contimeout, :compare_dest,
-      :copy_dest, :link_dest, :protocol, :compress_choice,
+      :copy_dest, :link_dest, :protocol, :compress_choice, :compress_level,
+      :skip_compress,
     }
 
     # The keys that are exactly one switch in the options record, so their name
@@ -93,6 +94,7 @@ module OpenRsyncCrystal
       "compare-dest"        => {:compare_dest, true},
       "compress"            => {:compress, true},
       "compress-choice"     => {:compress_choice, true},
+      "compress-level"      => {:compress_level, true},
       "contimeout"          => {:contimeout, true},
       "copy-dest"           => {:copy_dest, true},
       "copy-dirlinks"       => {:copy_dirlinks, true},
@@ -166,6 +168,7 @@ module OpenRsyncCrystal
       "rsync-path"          => {:rsync_path, true},
       "safe-links"          => {:safe_links, true},
       "size-only"           => {:size_only, true},
+      "skip-compress"       => {:skip_compress, true},
       "sparse"              => {:sparse, true},
       "specials"            => {:specials, true},
       "stats"               => {:stats, true},
@@ -275,6 +278,14 @@ module OpenRsyncCrystal
       },
       compress_choice: ->(command : Command, _on : Bool, value : String?) {
         command.compress_choice = Command.compression(value)
+        nil
+      },
+      compress_level: ->(command : Command, _on : Bool, value : String?) {
+        command.compress_level = Command.level("--compress-level", value)
+        nil
+      },
+      skip_compress: ->(command : Command, _on : Bool, value : String?) {
+        command.skip_compress = value
         nil
       },
       rsh:    ->(command : Command, _on : Bool, value : String?) { command.rsh(value); nil },
@@ -421,9 +432,17 @@ module OpenRsyncCrystal
     # default to the version compression needs.
     property? protocol_given : Bool = false
 
-    # The compression method asked for by name, if any. Only `zlibx` is
-    # implemented; `nil` means `-z` alone, where the name lists decide.
+    # The compression method asked for by name, if any. `nil` means `-z` alone,
+    # where the name lists decide.
     property compress_choice : Core::Compression? = nil
+
+    # The level asked for with `--compress-level`, or nil when none was named.
+    # rsync forwards any number it is given and lets the library clamp it, so
+    # no range is imposed here.
+    property compress_level : Int32? = nil
+
+    # `--skip-compress`, the suffix list rsync gives the sending side.
+    property skip_compress : String? = nil
 
     property? cvs : Bool = false
 
@@ -566,6 +585,8 @@ module OpenRsyncCrystal
         checksum: @flags[:checksum],
         compress: compression?,
         compress_choice: @compress_choice,
+        compress_level: @compress_level,
+        skip_compress: @skip_compress,
         copy_dirlinks: @flags[:copy_dirlinks],
         copy_links: @flags[:copy_links],
         copy_unsafe_links: @flags[:copy_unsafe_links],
@@ -683,28 +704,46 @@ module OpenRsyncCrystal
       number
     end
 
-    # Whether this command compresses: `-z`, or a method named by
-    # `--compress-choice`.
+    # Whether this command compresses: `-z`, a method named by
+    # `--compress-choice`, or only a level, which rsync turns into compression
+    # by itself.
     def compression? : Bool
-      @flags[:compress] || !@compress_choice.nil?
+      @flags[:compress] || !@compress_choice.nil? || !@compress_level.nil?
     end
 
     # The method `--compress-choice` names. rsync knows `zstd`, `lz4`, `zlibx`,
-    # `zlib` and `none`; this port writes the zstd and zlibx streams, so
-    # everything else is refused by name instead of being negotiated and then
-    # failing.
+    # `zlib` and `none`, and so does this port; `lz4` is refused only when the
+    # shared library it needs is not installed, which is where rsync's own
+    # build decides the same thing.
     def self.compression(value : String?) : Core::Compression?
       case value.to_s.downcase
       when "zstd"  then Core::Compression::Zstd
       when "zlibx" then Core::Compression::Zlibx
+      when "zlib"  then Core::Compression::Zlib
       when "none"  then nil
-      when "zlib"
-        raise UsageError.new(
-          "--compress-choice=zlib needs the legacy zlib stream, which this port does not write")
+      when "lz4"
+        unless Core::Lz4.available?
+          raise UsageError.new(
+            "--compress-choice=lz4 needs liblz4, which is not installed on this host")
+        end
+
+        Core::Compression::Lz4
       else
         raise UsageError.new(
-          "--compress-choice: #{value.to_s.inspect} is not a method this port writes (zstd, zlibx)")
+          "--compress-choice: #{value.to_s.inspect} is not a method rsync knows " \
+          "(zstd, lz4, zlibx, zlib, none)")
       end
+    end
+
+    # `--compress-level=N`. Every 32-bit number is accepted, the way rsync's
+    # own parser accepts one and leaves the clamping to the library; only a
+    # word that is not a number is refused.
+    def self.level(option : String, value : String?) : Int32
+      text = value.to_s
+      level = text.to_i32?
+      raise UsageError.new("#{option}: #{text.inspect} is not a number") if level.nil?
+
+      level
     end
 
     # `--protocol=N`. rsync itself accepts anything down to 20 and leaves the
