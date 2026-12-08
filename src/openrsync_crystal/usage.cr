@@ -72,6 +72,11 @@ module OpenRsyncCrystal
       and the two ends settle on the lower of their announcements; without it
       this side announces #{Core::Session::DEFAULT_PROTOCOL}, or 30 when `-z` asks
       for compression.
+
+      `--iconv` is refused by name rather than read: this port declines name
+      conversion deliberately and never sends the peer's charset, so nothing
+      crosses the wire that a stock peer would have to convert. ACLs and
+      xattrs have no switch here at all, so those stay unknown options.
       TEXT
 
     def text : String

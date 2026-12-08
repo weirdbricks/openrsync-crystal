@@ -58,6 +58,12 @@ those versions.
   a remote receiver has no channel back at protocol 27.
 - **ACLs, xattrs, `--out-format`, `--address`, `--port`** are not implemented;
   they are unknown options rather than silently ignored ones.
+- **`--iconv`** is refused by name rather than as an unknown option: filename
+  conversion is the arrival-order index space, the same structural change
+  incremental recursion would need, and it buys nothing on its own. No charset
+  is ever put on the peer's command line, so a stock server's
+  `CF_SYMLINK_ICONV` flag only ever stays inert. Convert the names on either
+  end instead.
 - **Human-readable sizes** (`-h` in rsync) do not exist here: `-h` prints the
   usage, as openrsync's does.
 - **Long-option abbreviations** (`--del` for `--delete`) only work where they

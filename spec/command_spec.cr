@@ -346,6 +346,20 @@ class CommandTest < Minitest::Test
     assert_includes error.message.to_s, "unknown option --frobnicate"
   end
 
+  # `--iconv` is a real rsync switch this port declines on purpose, so every
+  # spelling of it is answered by name rather than as an unknown option: name
+  # conversion is the arrival-order index space, and the peer's charset never
+  # goes over the wire.
+  def test_iconv_is_refused_by_name
+    ["--iconv", "--iconv=-", "--iconv=UTF-8", "--iconv=utf8/latin1"].each do |word|
+      error = assert_raises(UsageError) { Command.parse([word, "src/", "dest"]) }
+
+      assert_includes error.message.to_s, "--iconv is refused"
+      assert_includes error.message.to_s, "declines it deliberately"
+      assert_includes error.message.to_s, "the peer's own charset is never sent"
+    end
+  end
+
   def test_a_switch_that_takes_no_value_refuses_one
     error = assert_raises(UsageError) { Command.parse(%w[--recursive=yes src/ dest]) }
 

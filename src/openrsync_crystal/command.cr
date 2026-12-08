@@ -36,6 +36,15 @@ module OpenRsyncCrystal
       :partial, :backup, :bit8, :from0, :omit_dir_times, :omit_link_times,
     }
 
+    # rsync switches this port declines on purpose, with the reason. Each is a
+    # real rsync option, so "unknown option" would be the wrong answer: the
+    # port has decided not to have it, and a caller is owed that decision
+    # rather than a spelling complaint.
+    DECLINED = {
+      "iconv" => "this port declines it deliberately and the peer's own charset " \
+                 "is never sent; convert the names on either end instead",
+    }
+
     # The short switches, from openrsync's `rsync_shopts`.
     SHORT = {
       '0' => :from0,
@@ -493,6 +502,14 @@ module OpenRsyncCrystal
         name = body
         inline = nil
       end
+
+      # A switch the port declined is answered by name before the table is
+      # consulted, so `--iconv`, `--iconv=-` and `--iconv=<set>` all say the
+      # same thing instead of one of them becoming a value complaint.
+      if reason = DECLINED[name]?
+        raise UsageError.new("--#{name} is refused: #{reason}")
+      end
+
       spec = LONG[name]?
       raise UsageError.new("unknown option --#{name}") if spec.nil?
 
