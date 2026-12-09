@@ -73,22 +73,36 @@ class ConnectionOptionTest < Minitest::Test
     [%w[-a --inc-recursive], %w[-d --inc-recursive]].each do |words|
       command = Command.parse(words + %w[src/ dest])
 
-      assert_equal Core::ServerArgs.asks_for_inc_recurse?(command.options,
-        command.protocol), command.inc_recurse?, words.join(" ")
+      # The direction is not known until the two operands are classified, so
+      # the CLI settles only the protocol half here; the transport narrows the
+      # rest with the mode it is given. For these two shapes the sending side
+      # keeps the letter, which is what the core answers for it.
+      assert_equal OpenRsyncCrystalCore::ServerArgs.asks_for_inc_recurse?(
+        command.options, command.protocol,
+        OpenRsyncCrystalCore::TransferRole::Sender),
+        command.options.inc_recurse?(command.protocol,
+          OpenRsyncCrystalCore::TransferRole::Sender), words.join(" ")
     end
   end
 
-  # The core's own rule disarms the letter for a delete timing that cannot take
-  # a list arriving mid-transfer, and for a run that walks nothing. The request
-  # is still a request, so the protocol floor stays; what the run then does is
-  # one list, which is the core's answer rather than a second one taken here.
+  # A run the core disarms still announces the version that carries the letter,
+  # because the request is the caller's and the protocol floor is the CLI's own
+  # refusal. Which direction loses the letter is the core's asymmetric rule and
+  # is settled by the transport with the mode it is given: for these options a
+  # pull is answered with one list and a push keeps the letter.
   def test_a_run_the_core_disarms_still_announces_the_version
+    run = Core::Options.new(recursive: true, del: Core::DeleteMode::Before)
+    refute OpenRsyncCrystalCore::ServerArgs.asks_for_inc_recurse?(run, 31,
+      OpenRsyncCrystalCore::TransferRole::Receiver)
+    assert OpenRsyncCrystalCore::ServerArgs.asks_for_inc_recurse?(run, 31,
+      OpenRsyncCrystalCore::TransferRole::Sender)
+
     [%w[-a --delete-before], %w[-d]].each do |words|
       command = Command.parse(words + %w[--inc-recursive src/ dest])
 
       assert_equal 30, command.protocol, words.join(" ")
       assert command.inc_recurse_requested?, words.join(" ")
-      refute command.inc_recurse?, words.join(" ")
+      assert command.inc_recurse?, words.join(" ")
     end
   end
 

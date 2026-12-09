@@ -978,7 +978,14 @@ module OpenRsyncCrystal
     private def settle_inc_recurse : Nil
       return unless @inc_recurse_requested
 
-      @inc_recurse = OpenRsyncCrystalSsh::Command.asks_inc_recurse?(@options, @protocol)
+      # Only the protocol half is settled here, because the rest of the answer
+      # depends on the direction and the direction depends on the two operands,
+      # which this side has not classified yet. The transport narrows the
+      # request with the mode it is given (`Transport.open` ->
+      # `Command.asks_inc_recurse?(rsync, protocol, mode)`), and what it settles
+      # is what the peer's command line and the session are built from.
+      OpenRsyncCrystalSsh::Command.require_inc_recurse_protocol!(@protocol)
+      @inc_recurse = true
     rescue ex : ArgumentError
       # The transport's refusal is the caller's command line, so it arrives as
       # one instead of escaping as an unhandled argument error.
