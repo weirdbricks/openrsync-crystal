@@ -14,5 +14,5 @@ shards:
 
   openrsync-crystal-ssh:
     git: https://github.com/weirdbricks/openrsync-crystal-ssh.git
-    version: 0.1.0+git.commit.f6f9b7fd00656e28aa2ad84e21476b52ee8bd0ee
+    version: 0.1.0+git.commit.6de1b6d89a5264387c156cd11c606c23fd21a9d3
 
