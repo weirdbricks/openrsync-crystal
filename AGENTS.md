@@ -68,6 +68,27 @@ When no remote host is at hand, the ssh shard's
 `openrsync-crystal-ssh/spec/support/local_sshd.sh` starts stock rsync and an
 sshd in a container on `127.0.0.1` and prints the exports to run the spec with.
 
+## Blocked on the ssh shard
+
+Two options are refused by name rather than carried, because the decision they
+make happens inside `openrsync-crystal-ssh`'s transport, which does not expose
+it yet:
+
+- `--secluded-args`/`-s` and `--protect-args`: the core builds the secluded word
+  list (`ServerArgs.protected_arguments`) and writes it
+  (`Handshake.client(arguments:)`), and `ServerArgs.build` takes `protect_args`
+  to stop the command line. The shard's `Command.build` and `Transport.connect`
+  pass neither, so the letter and the words cannot both be sent.
+- `--inc-recursive`: the `i` letter comes from `ServerArgs.build(inc_recurse:)`,
+  and honouring it needs `Session.new(inc_recurse_requested:)`. The shard's
+  `Transport.connect` builds the session with neither.
+
+The fix is one shard deeper: `Transport.open`/`connect` and `Command.build` need
+`protect_args:`/`arguments:` and `inc_recurse:`, and `Session.new` needs
+`inc_recurse_requested:` (and, for `--checksum-choice`, `checksum_choice:`).
+Until a release of that shard carries them, both switches stay refused with the
+reason, and the CLI never asks for a chunked list or a secluded command line.
+
 ## Gates
 
 `git config core.hooksPath .githooks` enables the pre-commit hook: ameba over
@@ -91,13 +112,49 @@ path and content only, because a real host may disagree about permissions.
 - **`-h` is the usage.** openrsync's `-h` prints the usage and rsync's means
   human-readable; this command follows openrsync because it does not implement
   human-readable sizes.
-- **`-i` is refused on a push.** The itemized line is the receiving side's
-  report, and at protocol 27 the core has no channel for the peer's log lines,
-  so a push would silently print nothing.
-- **A `--files-from` list is read by the CLI.** The core takes the parsed
-  names; which file they came from is argv's business.
+- **`-i` is refused on a push**, and so are `--out-format` and `--log-file`.
+  The itemized line is the receiving side's report, and at protocol 27 the core
+  has no channel for the peer's log lines, so a push would silently print
+  nothing. A format this port cannot fill is refused at parse time as well,
+  where stock rsync drops the escape.
+- **`-m` raises the default protocol to 29, whichever end prunes.** A stock
+  rsync 3.5.0 receiver refuses `--prune-empty-dirs` on its own command line
+  below 29, and the version is one number for both ends here, so a `-m` pull
+  that named `--protocol=27` is refused even though rsync would let it run its
+  own pruning locally. The alternative was a direction-dependent floor, and the
+  direction is not known while argv is being read.
+- **A directory option that names the destination's own directory is settled
+  here.** `--partial-dir=.` is rsync's spelling of "beside the destination",
+  which is the plain `--partial`-flag; `--backup-dir=.` (or an empty value) is
+  the in-place `name<suffix>` scheme, which needs a `--suffix` because its
+  default is empty and the copy would land on the name it replaces. Both were
+  measured off stock rsync 3.5.0, which refuses the second pair with
+  "--suffix cannot be empty when --backup-dir is the same as the dest dir" and
+  exits 1. `--inplace` against a `--partial-dir` is refused here too, so the
+  caller gets exit 1 rather than the core's protocol status.
+- **`--ignore-missing-args` on a push is answered by the CLI.** A push's
+  sources are this machine's paths, and the core's only way to name a missing
+  one on the wire is an entry of mode 0 — which is `--delete-missing-args`'s
+  deletion request, refused by a stock receiver that was not told to expect it.
+  So the name is dropped from the operand list before the list is built (with
+  the core's own rule: `lstat`, so a dangling link stays), and a command line
+  whose every source is missing spawns nothing and exits 0, as rsync does. A
+  pull's sources are the peer's and are left to it.
+- **A `--files-from` list this side opens is read by the CLI.** The core takes
+  the parsed names; which file they came from is argv's business. A list on the
+  *far end* (`:FILE`, `HOST:FILE`) is the opposite: the peer opens it, so the
+  CLI hands over a `FilesFrom::Source` and no names at all, and the prefix is
+  checked against the transfer's far end here — before anything is spawned —
+  because only this side knows which end that is.
 - **`-e` is one word here too.** The shell has to quote it, exactly as
   openrsync expects, because the core splits it the same way.
+- **`-X` and `-A` raise the default protocol to 30**, and `-z` does too, for
+  the reasons above and below. An attribute block is written with the
+  byte-reduced integers 30 added, so a run asking for one announces 30 unless
+  the caller named a version; a caller that named a lower one is refused by
+  name before anything is spawned, where rsync fails mid-handshake with a
+  protocol error (measured: `rsync -a -X --protocol=27` exits 2 after the
+  server started).
 - **`-z` raises the default protocol to 30.** Compression exists only over the
   protocol-30 negotiation or a named method only a protocol-30 rsync knows, so
   a bare `-z` announces 30 rather than 27. A caller that named a lower

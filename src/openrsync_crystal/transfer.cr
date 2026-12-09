@@ -22,14 +22,22 @@ module OpenRsyncCrystal
       remote = source_ends.select(&.remote?)
 
       mode, host = mode_and_host(source_ends, sink_end, remote)
-      check_itemize(mode)
-      names = names_for(sources)
+      check_reports(mode)
+      check_name_list(host)
+      source_ends = without_missing_args(mode, source_ends)
+      names = names_for(source_ends.map(&.path))
 
       started = Time.instant
       status =
-        case mode
-        when :sender then push(host, sink_end.path, source_ends, names)
-        else              pull(host, source_ends.map(&.path), sink_end.path, names)
+        if source_ends.empty?
+          # Every named source was missing and `--ignore-missing-args` asked for
+          # that to be silence: rsync spawns nothing, moves nothing and exits 0
+          # (measured), which is the whole point of the option.
+          0
+        elsif mode == :sender
+          push(host, sink_end.path, source_ends, names)
+        else
+          pull(host, source_ends.map(&.path), sink_end.path, names)
         end
       report(started)
       status
@@ -84,27 +92,83 @@ module OpenRsyncCrystal
       end
     end
 
-    # `-i` is the receiving side's report, and a remote receiver never reaches
-    # this process's stdout: the core has no channel for the peer's log lines
-    # at protocol 27, so a push would silently itemize nothing.
-    private def check_itemize(mode : Symbol) : Nil
-      return unless mode == :sender && @command.itemize?
+    # The reports are the receiving side's, and a remote receiver's never reach
+    # this process's stdout: the core has no channel for a peer's log lines at
+    # protocol 27, so a push would silently report nothing at all. Every switch
+    # that asks for one is refused by name rather than accepted and dropped.
+    private def check_reports(mode : Symbol) : Nil
+      return unless mode == :sender
+      return unless @command.itemize? || @command.out_format || @command.log_file
 
       raise UsageError.new(
-        "-i itemizes the receiving side, which a remote receiver cannot report yet")
+        "-i itemizes the receiving side, which a remote receiver cannot report yet") if @command.itemize?
+
+      if @command.out_format
+        raise UsageError.new(
+          "--out-format prints the receiving side's report, which a remote " \
+          "receiver cannot send back yet")
+      end
+
+      raise UsageError.new(
+        "--log-file is written by the receiving side, and a remote receiver's " \
+        "log cannot be written here yet")
+    end
+
+    # `--ignore-missing-args` on a push is answered here rather than by the
+    # core, because a push's sources are this machine's paths and the name has
+    # to be gone before the list is built.
+    #
+    # The core's own form of "this name is missing" is an entry of mode 0, which
+    # is `--delete-missing-args`'s deletion request: a stock receiver refuses one
+    # it was not told to expect ("invalid file mode 00"), and rsync's plain
+    # `--ignore-missing-args` never sends the name at all — measured, a push
+    # whose every source is missing connects to nothing, moves nothing and exits
+    # 0. So the name is dropped from the command line here, with the same rule
+    # the core uses (`lstat`, so a dangling link is a name the transfer carries).
+    #
+    # A pull's sources are the peer's paths, so nothing is decided here: the peer
+    # is told `--ignore-missing-args` and drops the name itself.
+    private def without_missing_args(mode : Symbol,
+                                     sources : Array(Endpoint)) : Array(Endpoint)
+      return sources unless mode == :sender
+      return sources unless @command.options.missing_args_ignored?
+      return sources if @command.options.delete_missing_args
+
+      sources.select { |source| File.info?(source.path, follow_symlinks: false) }
     end
 
     # `--files-from` names are relative to one source directory, so the option
     # only makes sense with exactly one.
+    #
+    # A list this side opens is read here, late, which is how rsync treats it
+    # too: the names are the file's, and the file may be standard input. A list
+    # the *far end* opens is never read here at all — the peer reads it, so this
+    # side hands over the source and no names (`Options#files_from_source`).
     private def names_for(sources : Array(String)) : Array(Core::FilesFrom::Name)?
-      path = @command.files_from_path
-      return if path.nil?
+      list = @command.files_from
+      return if list.nil?
+      raise UsageError.new("--files-from needs exactly one source") if sources.size != 1
+      return if list.remote?
 
-      if sources.size != 1
-        raise UsageError.new("--files-from needs exactly one source")
-      end
+      Core::FilesFrom.read_file(list.path, @command.options.from_delimiter)
+    end
 
-      Core::FilesFrom.read_file(path, @command.options.from_delimiter)
+    # A `--files-from=[HOST:]FILE` prefix has to name this transfer's far end and
+    # nothing else, which is rsync's own rule ("--files-from hostname is not the
+    # same as the transfer hostname", exit 1). An empty prefix is the `:` shortcut
+    # and names no host at all. Both ends of a transfer here are settled by now,
+    # so the answer comes before anything is spawned — the core would refuse the
+    # same pair deeper in, after the command line was built.
+    private def check_name_list(host : String) : Nil
+      list = @command.files_from
+      return if list.nil? || !list.remote?
+
+      prefix = list.host
+      return if prefix.nil? || prefix.empty? || prefix == host
+
+      raise UsageError.new(
+        "--files-from=#{prefix}:#{list.path}: the host prefix is not the transfer " \
+        "hostname #{host}")
     end
 
     private def push(host : String, sink : String, source_ends : Array(Endpoint),
@@ -117,6 +181,7 @@ module OpenRsyncCrystal
         sender = Core::Sender.new(session, options, source_ends.map(&.path),
           @command.rules, names)
         sender.progress = Core::Progress.new(@output) if @command.progress?
+        sender.listing_io = @output if options.list_only
         sender.run
         @stats = sender.stats
       end
@@ -132,8 +197,9 @@ module OpenRsyncCrystal
         verbose: @command.verbose, stderr_sink: @diagnostics,
         protocol: @command.protocol) do |session|
         receiver = Core::Receiver.new(session, options, sink, @command.rules, names)
-        receiver.itemize_io = @output if @command.itemize?
+        receiver.itemize_io = @output if @command.itemize? || @command.out_format
         receiver.progress = Core::Progress.new(@output) if @command.progress?
+        receiver.listing_io = @output if options.list_only
         receiver.run
         @stats = receiver.stats
         @errors = receiver.errors

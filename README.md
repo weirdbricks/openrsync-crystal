@@ -12,7 +12,10 @@ grammar, the direction, and the exit status.
 
 It is **not** an official openrsync project, and it is **not** a complete
 `rsync`: it speaks protocols 27 to 33, remote-shell mode only, and the default
-is the oldest of that range (`-z` raises it to 30, which compression needs).
+is the oldest of that range. Individual switches have their own floor — `-z` and
+the attribute switches need 30, `--prune-empty-dirs` needs 29 — and each raises
+the announcement to it unless a lower `--protocol` was named, which is refused
+instead.
 
 ## Status
 
@@ -43,6 +46,91 @@ because nothing here knows those layouts. rsync's own `--protocol` accepts
 anything down to 20; this port is narrower because it is a client of exactly
 those versions.
 
+### List shape
+
+`-d`/`--dirs` lists a directory the command line names without walking below
+it, and `-r` takes precedence over it, as rsync's manual says. `-m` /
+`--prune-empty-dirs` asks for a directory that ends up with nothing below it to
+be left out, which is the reading side's decision. `--list-only` prints the
+transfer instead of making it, on this side, and creates nothing: the wire it
+speaks is the one a transfer that asks for no file speaks. `-C` /
+`--cvs-exclude` expands the CVS ignore list — `*.o`, `*~`, `#*#`, `core` and a
+per-directory `.cvsignore` — on the side that holds the tree being sent, and
+the `C` letter asks the peer for the same. `--force` lets a receiving side
+delete a directory it has to replace, and travels to a receiving peer only.
+
+`--prune-empty-dirs` needs protocol 29, which is the first version whose peer
+accepts the option on its own command line; the switch raises the default
+announcement to 29, and a caller that named a lower `--protocol` is refused by
+name. `--use-qsort` is refused by name too: rsync 3.5.0 removed it (it answers
+"unknown option" and exits 1), and the order of a list is the protocol's here
+whatever a caller asks.
+
+### How a received file is written
+
+`--fsync` flushes every written file to the disk before it is renamed into
+place, `--preallocate` reserves the destination's eventual length before the
+bytes arrive, and `--open-noatime` opens files without moving their access
+time. The first two belong to the side that writes a file, so a push asks its
+peer for them and a pull asks for neither; the third travels both ways, because
+a sender opens its sources too. `--max-alloc=SIZE` caps one allocation made
+from a length the peer named (default one gibibyte, `0` for no limit) and
+travels in the spelling it was given, which is rsync's own rule: only a value
+that differs from the default goes onto the peer's command line. Its grammar
+and its refusals are the core's `SizeArg`, which is rsync's.
+
+### Where a replaced or unfinished copy lives
+
+`--partial-dir=DIR` keeps the part of a file an interrupted transfer got through
+in `DIR` instead of at the destination's own name, and the next run looks there
+for a basis; naming one implies `--partial`. `--backup-dir=DIR` (and `-b`) keeps
+what a replaced or removed name was in `DIR`, and a relative `DIR` is resolved
+against the destination's own directory, which is where `dest/.backup/name`
+comes from. `--inplace` writes into the destination itself, so the name keeps the
+inode it had instead of being replaced by a rename.
+
+`--partial-dir=.` and `--backup-dir=.` (and an empty value) name the
+destination's own directory, which is not a directory at all but the scheme
+rsync already has: `--partial` for the first, an in-place `name<suffix>` for the
+second. The first is folded into the plain flag; the second needs a
+`--suffix`, because its default suffix is empty and the copy would land on the
+name it replaces — rsync refuses that pair (measured, exit 1), and so does this.
+An in-place write with a `--partial-dir` is refused by name as well, before
+anything is spawned.
+
+### A source that is not there
+
+`--ignore-missing-args` makes a named source that does not exist silence rather
+than an error, and `--delete-missing-args` takes it a step further: the missing
+name becomes a deletion request at the destination. Both were measured against
+stock rsync 3.5.0: without a switch the transfer is partial (exit 23) and
+everything else moves; with the first the name is dropped and the run succeeds;
+with the second the sink's own copy of the name is removed; and a command line
+whose every source is missing moves nothing, spawns nothing and exits 0.
+
+A push's sources are this machine's paths, so the CLI answers the first switch
+itself: the name is gone before the list is built, because the only way the core
+can say "this name is missing" on the wire is mode 0, which is the *deletion*
+request a stock receiver refuses unless it was told `--delete-missing-args`. A
+pull's sources belong to the peer, so the switch is passed to it and it drops the
+name itself.
+
+### Reports and logging
+
+`--out-format=FORMAT` shapes the line a receiving side prints for each item, and
+naming it asks for those lines: `-i` is not needed beside it. `--log-file=FILE`
+writes the same lines to a file instead, in `--log-file-format`'s shape
+(`%i %n%L` when that was not named) — the two formats are separate, which is
+rsync's own split. A format holding an escape this port cannot fill (`%i %n %L
+%l %M %o %p %t %B %%` are the ones it can) is refused by name at parse time,
+where stock rsync drops the escape and prints less than was asked for.
+
+Both are the *receiving* side's report, so a pull prints them and a push
+refuses them: `-i`, `--out-format` and `--log-file` on a push are each answered
+by name, because a remote receiver's report has no channel back into this
+process at protocol 27. The refusal comes before anything is spawned, so the
+peer is never told about a report this side could not have shown.
+
 ### What it does not do
 
 - **rsync daemon mode** (`rsync://`, `host::module`) is refused by name.
@@ -55,9 +143,19 @@ those versions.
   through the way rsync passes them; a level with no `-z` turns compression on
   by itself, as rsync's does.
 - **`-i` on a push** is refused: itemizing is the receiving side's report, and
-  a remote receiver has no channel back at protocol 27.
-- **ACLs, xattrs, `--out-format`, `--address`, `--port`** are not implemented;
-  they are unknown options rather than silently ignored ones.
+  a remote receiver has no channel back at protocol 27. `--out-format` and
+  `--log-file` are refused there too, for the same reason.
+- **`--address` and `--port`** are not implemented; they are unknown options
+  rather than silently ignored ones. ACLs, xattrs, `--out-format` and the log
+  file are carried, and described under "Attributes and logging" below.
+- **`--secluded-args`/`-s` and `--inc-recursive`** are refused by name. Both
+  change the connection rather than the transfer: `-s` stops the remote command
+  line and moves the rest of it onto the wire, and incremental recursion carries
+  the file list in chunks during the transfer. Both are decided inside the ssh
+  shard's transport, which does not hand either through yet, so a peer told `-s`
+  would wait for a word list nobody sends, and one asked for a chunked list
+  would send a format this side could not read. Their `--no-` forms name the
+  state every run here is in, so they are accepted and change nothing.
 - **`--iconv`** is refused by name rather than as an unknown option: filename
   conversion is the arrival-order index space, the same structural change
   incremental recursion would need, and it buys nothing on its own. No charset
@@ -68,6 +166,29 @@ those versions.
   usage, as openrsync's does.
 - **Long-option abbreviations** (`--del` for `--delete`) only work where they
   are aliases; there is no prefix matching.
+
+## Attributes
+
+`-X`/`--xattrs` carries extended attributes, `-A`/`--acls` carries access
+control lists, and a doubled `-X` (`-XX`) is rsync's copy-all mode, which sends
+rsync's own `user.rsync.%` names as ordinary data as well. `--fake-super` keeps
+the owner, mode and device a receiver may not apply in `user.rsync.%stat`
+instead, and a sending side describes that stored stat in place of the file's
+own. The ACL half of `--fake-super` is not implemented by the core, so a
+fake-super receiver applies an ACL through `-A`'s ordinary path and stores none.
+
+Both attribute switches need protocol 30, which is the version that spells an
+attribute block with byte-reduced integers. `-X` and `-A` therefore raise the
+announcement to 30 when no `--protocol` was named, and a caller that named a
+lower one is refused before anything is spawned — rsync itself fails later,
+mid-handshake, with a protocol error.
+
+An attribute name can be filtered with rsync's `x` rule modifier:
+`--filter='-x user.skip'` keeps that name out of the transfer. One such rule
+switches the *whole* namespace policy over to the caller, exactly as rsync's
+manual describes, so the rules are then the only answer to what travels. Only a
+name that is not `system.*` may be removed from the sink, which is this port's
+own rule: a file system's own attribute is not `-X`'s to take away.
 
 ## Exit status
 
@@ -85,6 +206,16 @@ those versions.
 Options are openrsync's names; `--help` lists the ones this command implements.
 `--stats`, `--progress` and `-i` print through the streams the caller passes in,
 which is how the specs assert on them.
+
+`--files-from` takes rsync's three shapes. `FILE` is read here, at transfer
+time, including `-` for standard input; `:FILE` is the shortcut for the far end
+of the transfer, and `HOST:FILE` is that end spelled out. A list on the far end
+is opened *there* and never read here: the path travels on the peer's command
+line, a push's peer forwards the names back to this side's sender, and a pull's
+peer builds its list from them. A `HOST:` prefix has to name this transfer's far
+end — rsync's own rule, refused before anything is spawned — and the daemon
+forms (`rsync://`, `host::module`), a remote `-` and a control byte are refused
+by name.
 
 ## Requirements
 

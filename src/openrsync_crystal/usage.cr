@@ -13,6 +13,7 @@ module OpenRsyncCrystal
       is not supported.
 
       \t[--archive, -a]                  same as -rlptgoD
+      \t[--acls, -A] [--xattrs, -X] [--fake-super]
       \t[--backup, -b]
       \t[--backup-dir=dir]
       \t[--block-size=size, -B size]
@@ -29,26 +30,31 @@ module OpenRsyncCrystal
       \t[--delete] [--del] [--delete-before] [--delete-during]
       \t[--delete-delay] [--delete-after] [--delete-excluded]
       \t[--devices] [--specials] [-D]
+      \t[--dirs, -d] [--prune-empty-dirs, -m] [--list-only]
       \t[--dry-run, -n]
       \t[--exclude=pattern] [--exclude-from=file]
+      \t[--fsync] [--preallocate] [--open-noatime]
       \t[--filter=rule, -f rule] [--include=pattern] [--include-from=file]
-      \t[--files-from=file]
+      \t[--files-from=[host:]file]
       \t[--force]
       \t[--from0, -0]
       \t[--group, -g]
       \t[--hard-links, -H]
       \t[--ignore-errors] [--ignore-existing] [--ignore-non-existing]
+      \t[--ignore-missing-args] [--delete-missing-args]
       \t[--ignore-times, -I]
       \t[--ipv4, -4] [--ipv6, -6]
       \t[--itemize-changes, -i]
       \t[--keep-dirlinks, -K]
       \t[--links, -l]
-      \t[--max-delete=count] [--max-size=size] [--min-size=size]
+      \t[--log-file=file] [--log-file-format=format]
+      \t[--out-format=format]
+      \t[--max-alloc=size] [--max-delete=count] [--max-size=size] [--min-size=size]
       \t[--no-implied-dirs] [--numeric-ids]
       \t[--one-file-system, -x]
       \t[--omit-dir-times, -O] [--omit-link-times, -J]
       \t[--owner, -o] [--perms, -p]
-      \t[--partial] [-P]
+      \t[--partial] [--partial-dir=dir] [--inplace]
       \t[--progress]
       \t[--protocol=version]
       \t[--quiet, -q] [--verbose, -v]
@@ -57,12 +63,13 @@ module OpenRsyncCrystal
       \t[--rsh=program, -e program]
       \t[--rsync-path=program]
       \t[--safe-links] [--size-only] [--sparse, -S]
-      \t[--stats]
+      \t[--stats] [--progress, -P]
       \t[--suffix=suffix] [--temp-dir=dir, -T dir]
       \t[--times, -t] [--update, -u] [--whole-file, -W]
       \t[--help, -h] [--version, -V]
       \t[--no-times] [--no-perms] [--no-links] [--no-group] [--no-owner]
       \t[--no-devices] [--no-specials] [--no-recursive] [--no-relative]
+      \t[--no-dirs] [--no-prune-empty-dirs] [--no-force] [--no-open-noatime]
       \t[--no-whole-file] [--no-partial]
 
       Compression is `zstd`, `lz4` (when liblz4 is installed), `zlibx` or the
@@ -75,8 +82,15 @@ module OpenRsyncCrystal
 
       `--iconv` is refused by name rather than read: this port declines name
       conversion deliberately and never sends the peer's charset, so nothing
-      crosses the wire that a stock peer would have to convert. ACLs and
-      xattrs have no switch here at all, so those stay unknown options.
+      crosses the wire that a stock peer would have to convert.
+
+      `-X` and `-A` carry extended attributes and access control lists, and a
+      doubled `-X` is rsync's copy-all mode. Both need protocol 30 and raise
+      the default to it.
+
+      `--secluded-args`/`-s` and `--inc-recursive` are refused by name: both
+      change the connection itself, and the ssh transport does not carry either
+      yet.
       TEXT
 
     def text : String

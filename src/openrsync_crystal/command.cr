@@ -20,7 +20,8 @@ module OpenRsyncCrystal
       :files_from, :block_size, :temp_dir, :max_delete, :max_size, :min_size,
       :bwlimit, :rsync_path, :backup_dir, :suffix, :contimeout, :compare_dest,
       :copy_dest, :link_dest, :protocol, :compress_choice, :compress_level,
-      :skip_compress,
+      :skip_compress, :max_alloc, :out_format, :log_file, :log_file_format,
+      :partial_dir,
     }
 
     # The keys that are exactly one switch in the options record, so their name
@@ -34,7 +35,30 @@ module OpenRsyncCrystal
       :copy_unsafe_links, :keep_dirlinks, :ignore_existing,
       :ignore_non_existing, :ignore_errors, :force_delete, :del_excl,
       :partial, :backup, :bit8, :from0, :omit_dir_times, :omit_link_times,
+      :acls, :fake_super, :dirs, :prune_empty, :list_only,
+      :fsync, :preallocate, :open_noatime,
+      :ignore_missing_args, :delete_missing_args, :inplace,
     }
+
+    # Why `--secluded-args` cannot be carried yet. The option splits a run in
+    # two: the peer is told `-s` and then reads the rest of the command line off
+    # the connection, as NUL-terminated words written before the version
+    # banner. The core builds those words (`ServerArgs.protected_arguments`) and
+    # writes them (`Handshake.client(arguments:)`), but the ssh transport that
+    # opens the connection is the ssh shard's, and the version of it this shard
+    # depends on passes neither through — so a peer told `-s` would wait for a
+    # list nobody sends. Named here rather than silently dropped.
+    SECLUDED_ARGS_REASON = "the ssh transport cannot send the word list the option " \
+                           "promises yet, so a peer told -s would wait for arguments " \
+                           "that never arrive"
+
+    # Why `--inc-recursive` cannot be carried yet, for the same reason: the
+    # chunked list is asked for by a letter in the capability string and honoured
+    # by a session built with `inc_recurse_requested`, and both live in the ssh
+    # shard's transport. `--no-inc-recursive` names the state this port is always
+    # in, so that spelling is accepted and does nothing.
+    INC_RECURSIVE_REASON = "the ssh transport cannot ask for a chunked file list " \
+                           "yet; every transfer here carries one list"
 
     # rsync switches this port declines on purpose, with the reason. Each is a
     # real rsync option, so "unknown option" would be the wrong answer: the
@@ -43,6 +67,16 @@ module OpenRsyncCrystal
     DECLINED = {
       "iconv" => "this port declines it deliberately and the peer's own charset " \
                  "is never sent; convert the names on either end instead",
+      "inc-recursive" => INC_RECURSIVE_REASON,
+      "protect-args"  => SECLUDED_ARGS_REASON,
+      "secluded-args" => SECLUDED_ARGS_REASON,
+      # Measured: rsync 3.5.0 removed the switch — `rsync --use-qsort` answers
+      # "unknown option" and exits 1 — and the list's order is the protocol's
+      # rather than the sort implementation's in any case, so there is nothing
+      # to ask for.
+      "use-qsort" => "stock rsync 3.5.0 has no such option (measured: it answers " \
+                     "\"unknown option\" and exits 1), and this port always sorts a " \
+                     "list the way the protocol compares it",
     }
 
     # The short switches, from openrsync's `rsync_shopts`.
@@ -56,6 +90,8 @@ module OpenRsyncCrystal
       'B' => :block_size,
       'c' => :checksum,
       'C' => :cvs,
+      'A' => :acls,
+      'd' => :dirs,
       'D' => :devices_specials,
       'e' => :rsh,
       'f' => :filter,
@@ -69,6 +105,7 @@ module OpenRsyncCrystal
       'K' => :keep_dirlinks,
       'l' => :preserve_links,
       'L' => :copy_links,
+      'm' => :prune_empty,
       'n' => :dry_run,
       'O' => :omit_dir_times,
       'o' => :preserve_uids,
@@ -77,6 +114,7 @@ module OpenRsyncCrystal
       'q' => :quiet,
       'r' => :recursive,
       'R' => :relative,
+      's' => :secluded_args,
       'S' => :sparse,
       't' => :preserve_times,
       'T' => :temp_dir,
@@ -85,6 +123,7 @@ module OpenRsyncCrystal
       'V' => :version,
       'W' => :whole_file,
       'x' => :one_file_system,
+      'X' => :xattrs,
       'z' => :compress,
     }
 
@@ -94,6 +133,7 @@ module OpenRsyncCrystal
     # the opposite of the default.
     LONG = {
       "8-bit-output"        => {:bit8, true},
+      "acls"                => {:acls, true},
       "archive"             => {:archive, true},
       "backup"              => {:backup, true},
       "backup-dir"          => {:backup_dir, true},
@@ -118,44 +158,61 @@ module OpenRsyncCrystal
       "delete-during"       => {:delete_during, true},
       "delete-excluded"     => {:del_excl, true},
       "devices"             => {:devices, true},
+      "dirs"                => {:dirs, true},
       "dry-run"             => {:dry_run, true},
       "exclude"             => {:exclude, true},
       "exclude-from"        => {:exclude_from, true},
       "existing"            => {:ignore_non_existing, true},
+      "fake-super"          => {:fake_super, true},
       "files-from"          => {:files_from, true},
       "filter"              => {:filter, true},
       "force"               => {:force_delete, true},
       "from0"               => {:from0, true},
+      "fsync"               => {:fsync, true},
       "group"               => {:preserve_gids, true},
       "hard-links"          => {:hard_links, true},
       "help"                => {:help, true},
+      "delete-missing-args" => {:delete_missing_args, true},
       "ignore-errors"       => {:ignore_errors, true},
       "ignore-existing"     => {:ignore_existing, true},
+      "ignore-missing-args" => {:ignore_missing_args, true},
       "ignore-non-existing" => {:ignore_non_existing, true},
       "ignore-times"        => {:ignore_times, true},
       "include"             => {:include, true},
       "include-from"        => {:include_from, true},
       "itemize-changes"     => {:itemize, true},
       "ipv4"                => {:ipv4, true},
+      "inplace"             => {:inplace, true},
       "ipv6"                => {:ipv6, true},
       "keep-dirlinks"       => {:keep_dirlinks, true},
       "link-dest"           => {:link_dest, true},
       "links"               => {:preserve_links, true},
+      "log-file"            => {:log_file, true},
+      "log-file-format"     => {:log_file_format, true},
+      "list-only"           => {:list_only, true},
+      "max-alloc"           => {:max_alloc, true},
       "max-delete"          => {:max_delete, true},
       "max-size"            => {:max_size, true},
       "min-size"            => {:min_size, true},
       "no-J"                => {:omit_link_times, false},
       "no-O"                => {:omit_dir_times, false},
+      "no-acls"             => {:acls, false},
       "no-R"                => {:relative, false},
       "no-W"                => {:whole_file, false},
       "no-devices"          => {:devices, false},
+      "no-dirs"             => {:dirs, false},
+      "no-force"            => {:force_delete, false},
       "no-group"            => {:preserve_gids, false},
       "no-implied-dirs"     => {:noimpdirs, true},
       "no-links"            => {:preserve_links, false},
       "no-omit-dir-times"   => {:omit_dir_times, false},
       "no-omit-link-times"  => {:omit_link_times, false},
+      "no-open-noatime"     => {:open_noatime, false},
       "no-owner"            => {:preserve_uids, false},
       "no-partial"          => {:partial, false},
+      "no-inc-recursive"    => {:inc_recursive, false},
+      "no-prune-empty-dirs" => {:prune_empty, false},
+      "no-secluded-args"    => {:secluded_args, false},
       "no-perms"            => {:preserve_perms, false},
       "no-r"                => {:recursive, false},
       "no-recursive"        => {:recursive, false},
@@ -163,12 +220,18 @@ module OpenRsyncCrystal
       "no-specials"         => {:specials, false},
       "no-times"            => {:preserve_times, false},
       "no-whole-file"       => {:whole_file, false},
+      "no-xattrs"           => {:xattrs, false},
       "numeric-ids"         => {:numeric_ids, true},
       "one-file-system"     => {:one_file_system, true},
+      "open-noatime"        => {:open_noatime, true},
+      "out-format"          => {:out_format, true},
       "owner"               => {:preserve_uids, true},
       "partial"             => {:partial, true},
+      "partial-dir"         => {:partial_dir, true},
       "perms"               => {:preserve_perms, true},
+      "preallocate"         => {:preallocate, true},
       "progress"            => {:progress, true},
+      "prune-empty-dirs"    => {:prune_empty, true},
       "protocol"            => {:protocol, true},
       "quiet"               => {:quiet, true},
       "recursive"           => {:recursive, true},
@@ -188,6 +251,7 @@ module OpenRsyncCrystal
       "verbose"             => {:verbose, true},
       "version"             => {:version, true},
       "whole-file"          => {:whole_file, true},
+      "xattrs"              => {:xattrs, true},
     }
 
     # The switches that are more than one flag: `-a` and `-D` each set several,
@@ -256,6 +320,17 @@ module OpenRsyncCrystal
         command.progress = on
         nil
       },
+      # `--partial-dir=.` is rsync's own spelling of "beside the destination",
+      # which is what a bare `--partial` already means: rsync writes the plain
+      # flag onto its peer's command line for it (measured), so the directory is
+      # folded away here rather than sent as a name that resolves to the
+      # destination's own directory.
+      partial_dir: ->(command : Command, _on : Bool, value : String?) {
+        directory = Command.directory("--partial-dir", value)
+        command.partial_dir = directory
+        command.flags[:partial] = true if directory.nil?
+        nil
+      },
       partial_progress: ->(command : Command, on : Bool, _value : String?) {
         command.flags[:partial] = on
         command.progress = on
@@ -278,7 +353,15 @@ module OpenRsyncCrystal
         nil
       },
       cvs: ->(command : Command, on : Bool, _value : String?) {
-        command.cvs = on
+        command.flags[:cvs_exclude] = on
+        nil
+      },
+      # `-X` is counted, not flagged: rsync's second `-X` is the copy-all mode,
+      # which carries rsync's own attribute names as data as well. A `--no-X`
+      # spelling resets the count instead of decrementing it, because rsync's
+      # `--no-xattrs` means "not at all".
+      xattrs: ->(command : Command, on : Bool, _value : String?) {
+        command.xattrs_count = on ? command.xattrs_count + 1 : 0
         nil
       },
       compress: ->(command : Command, on : Bool, _value : String?) {
@@ -297,7 +380,39 @@ module OpenRsyncCrystal
         command.skip_compress = value
         nil
       },
-      rsh:    ->(command : Command, _on : Bool, value : String?) { command.rsh(value); nil },
+      # The two formats are read here rather than deeper in, because a format
+      # this port cannot fill is the caller's command line: stock rsync 3.5.0
+      # takes an unknown escape quietly and drops it, which would silently print
+      # less than was asked for, so this side refuses the word by name instead.
+      out_format: ->(command : Command, _on : Bool, value : String?) {
+        command.out_format = Command.format("--out-format", value)
+        nil
+      },
+      log_file_format: ->(command : Command, _on : Bool, value : String?) {
+        command.log_format = Command.format("--log-file-format", value)
+        nil
+      },
+      # The log file's name is a path this side opens, so an empty one names no
+      # file at all. The name a *peer* sends is checked where it is opened.
+      log_file: ->(command : Command, _on : Bool, value : String?) {
+        command.log_file = Command.log_name(value)
+        nil
+      },
+      rsh: ->(command : Command, _on : Bool, value : String?) { command.rsh(value); nil },
+      # The positive spellings are answered by `DECLINED` before the table is
+      # consulted; these two arms are what the `--no-` forms land on, and a
+      # negation of something this port never turns on is the state it is always
+      # in, so only the positive spelling is refused.
+      secluded_args: ->(_command : Command, on : Bool, _value : String?) {
+        raise UsageError.new("-s is refused: #{SECLUDED_ARGS_REASON}") if on
+
+        nil
+      },
+      inc_recursive: ->(_command : Command, on : Bool, _value : String?) {
+        raise UsageError.new("--inc-recursive is refused: #{INC_RECURSIVE_REASON}") if on
+
+        nil
+      },
       filter: ->(command : Command, _on : Bool, value : String?) {
         command.rules.add(value.to_s, Core::RuleType::None, delimiter: command.rule_delimiter)
         nil
@@ -320,8 +435,13 @@ module OpenRsyncCrystal
           delimiter: command.rule_delimiter)
         nil
       },
+      # `--files-from=[HOST:]FILE` is three shapes in one option: a file this
+      # side opens, `-` for standard input, and a file the far end opens. Which
+      # one it is is argv's business, and the core's `FilesFrom` reads the
+      # grammar — a daemon URL, a daemon module, a remote `-` and a control byte
+      # are all refused there, and all of them are the caller's command line.
       files_from: ->(command : Command, _on : Bool, value : String?) {
-        command.files_from_path = value.to_s
+        command.files_from = Command.name_list(value)
         nil
       },
       block_size: ->(command : Command, _on : Bool, value : String?) {
@@ -340,6 +460,16 @@ module OpenRsyncCrystal
         command.min_size = Command.size("--min-size", value)
         nil
       },
+      # `--max-alloc` is rsync's ceiling on one allocation made from a length a
+      # peer named. The spelling the caller used is kept beside the resolved
+      # number, because rsync forwards the spelling to the peer and only when
+      # the two ends would otherwise disagree; the core's `SizeArg` is what
+      # reads it, so the grammar and the refusals are the same on both sides.
+      max_alloc: ->(command : Command, _on : Bool, value : String?) {
+        command.max_alloc_arg = value
+        command.max_alloc = Command.allocation(value)
+        nil
+      },
       max_delete: ->(command : Command, _on : Bool, value : String?) {
         command.max_delete = Command.count("--max-delete", value)
         nil
@@ -352,8 +482,15 @@ module OpenRsyncCrystal
         command.remote_program = value
         nil
       },
+      # `--backup-dir` is the *receiving* side's, and a value that resolves to
+      # the destination's own directory is rsync's in-place scheme rather than a
+      # directory at all: it moves the name beside itself instead of into a tree.
+      # `finish` is where the two spellings are settled, because the suffix that
+      # scheme defaults to is what decides whether the pair can mean anything.
       backup_dir: ->(command : Command, _on : Bool, value : String?) {
-        command.backup_dir = value
+        directory = Command.directory("--backup-dir", value)
+        command.backup_dir = directory
+        command.backup_dir_in_place = directory.nil?
         nil
       },
       suffix: ->(command : Command, _on : Bool, value : String?) {
@@ -392,8 +529,15 @@ module OpenRsyncCrystal
     # How ssh is invoked, from `-e`: the program and the words after it.
     property ssh : SshOptions = SshOptions.new
 
-    # `--files-from` path, or nil. "-" means standard input.
-    property files_from_path : String? = nil
+    # `--files-from`, split into the end that opens the list and the path it
+    # opens, or nil when no list was named. `-` is standard input, and a
+    # `[HOST:]FILE` prefix names the far end.
+    property files_from : Core::FilesFrom::Source? = nil
+
+    # The path the list lives at, whichever end opens it, or nil.
+    def files_from_path : String?
+      @files_from.try(&.path)
+    end
 
     # `-v` minus a `-q`, in openrsync's spelling: a level below zero asks the
     # peer for `-q`, and once `-q` was given a later `-v` cannot raise it back.
@@ -426,9 +570,30 @@ module OpenRsyncCrystal
     property max_size : Int64 = -1_i64
     property min_size : Int64 = -1_i64
     property max_delete : Int64 = 0_i64
+
+    # `--max-alloc`'s resolved ceiling, in bytes, with 0 for rsync's "no limit",
+    # and the spelling the caller used for it. The peer's command line carries
+    # the spelling, so both ends read the same grammar.
+    property max_alloc : Int64 = Core::Session::DEFAULT_MAX_ALLOC
+    property max_alloc_arg : String? = nil
     property temp_dir : String? = nil
     property remote_program : String? = nil
     property backup_dir : String? = nil
+
+    # Whether `--backup-dir` named the destination's own directory (`.` or an
+    # empty word), which is rsync's in-place backup scheme rather than a
+    # directory. `finish` settles it with the suffix it defaults to.
+    property? backup_dir_in_place : Bool = false
+
+    # `--inplace`: write a received file into the destination itself. It
+    # contradicts `--partial-dir`, whose whole point is a copy built elsewhere;
+    # the core refuses the pair and so does the parser, before anything runs.
+    property? inplace : Bool = false
+
+    # `--partial-dir`: where a receiving side keeps the part of a file an
+    # interrupted transfer got through. Naming one implies `--partial`; a
+    # directory that is the destination's own is folded into the plain flag.
+    property partial_dir : String? = nil
     property backup_suffix : String? = nil
     property connect_timeout : Int32? = nil
 
@@ -453,7 +618,18 @@ module OpenRsyncCrystal
     # `--skip-compress`, the suffix list rsync gives the sending side.
     property skip_compress : String? = nil
 
-    property? cvs : Bool = false
+    # `--out-format`, the shape of the line a receiving side prints per item,
+    # and `--log-file`/`--log-file-format`, the file it writes those lines to
+    # instead. Both formats are read at parse time; see `Command.format`.
+    property out_format : String? = nil
+    property log_file : String? = nil
+    property log_format : String? = nil
+
+    # How many times `-X`/`--xattrs` was given: one carries extended
+    # attributes, and rsync's second one is the copy-all mode that carries
+    # rsync's own attribute names as data as well. The count is what says which
+    # of the two the options record gets.
+    property xattrs_count : Int32 = 0
 
     @basedir : Array(String) = [] of String
     @base_mode : Core::BaseMode = Core::BaseMode::Off
@@ -577,13 +753,15 @@ module OpenRsyncCrystal
     # rules, which openrsync adds after the loop so they come after every other
     # rule.
     private def finish : Nil
+      settle_backup_dir
+      settle_inplace
+
       @options = Core::Options.new(
         rsync_path: @remote_program,
         ssh_prog: nil,
         temp_dir: @temp_dir,
         backup_dir: @backup_dir,
         backup_suffix: @backup_suffix,
-        out_format: nil,
         basedir: @basedir,
         alt_base_mode: @base_mode,
         del: @delete_mode,
@@ -609,9 +787,30 @@ module OpenRsyncCrystal
         copy_unsafe_links: @flags[:copy_unsafe_links],
         del_excl: @flags[:del_excl],
         devices: @flags[:devices],
+        cvs_exclude: @flags[:cvs_exclude],
+        dirs: @flags[:dirs],
+        prune_empty: @flags[:prune_empty],
+        list_only: @flags[:list_only],
+        fsync: @flags[:fsync],
+        inplace: @flags[:inplace],
+        partial_dir: @partial_dir,
+        ignore_missing_args: @flags[:ignore_missing_args],
+        delete_missing_args: @flags[:delete_missing_args],
+        preallocate: @flags[:preallocate],
+        open_noatime: @flags[:open_noatime],
+        max_alloc: @max_alloc,
+        max_alloc_arg: @max_alloc_arg,
+        out_format: @out_format,
+        log_file: @log_file,
+        log_format: @log_format,
         force_delete: @flags[:force_delete],
         from0: @flags[:from0],
-        files_from: !@files_from_path.nil?,
+        files_from: !@files_from.nil?,
+        # Only a list the *far end* opens is named in the record: a list this
+        # side read is already in hand, and naming its file would put
+        # `--files-from PATH` on the peer's command line, where the peer would
+        # read a file this side has already consumed.
+        files_from_source: @files_from.try { |list| list.remote? ? list : nil },
         hard_links: @flags[:hard_links],
         ignore_errors: @flags[:ignore_errors],
         ignore_existing: @flags[:ignore_existing],
@@ -635,27 +834,111 @@ module OpenRsyncCrystal
         specials: @flags[:specials],
         update: @flags[:update],
         whole_file: @flags[:whole_file],
+        xattrs: @xattrs_count.positive?,
+        copy_all_xattrs: @xattrs_count > 1,
+        acls: @flags[:acls],
+        fake_super: @flags[:fake_super],
       )
 
-      # Compression only exists as the protocol-30 name lists, so `-z` with no
-      # `--protocol` raises the announcement to the oldest version that has
-      # them. A caller that named a lower one is told, rather than silently
-      # having its protocol overruled.
-      if compression? && @protocol < 30 && !@protocol_given
-        @protocol = 30
+      # The one combination of the attribute switches that cannot mean
+      # anything: the doubled `-X` copies rsync's own metadata names as data,
+      # and `--fake-super` keeps metadata in exactly those names. Stock rsync
+      # 3.5.0 refuses the pair ("--fake-super conflicts with -XX", exit 1), and
+      # so does the core, so the caller is told here — before a peer is
+      # spawned.
+      if @xattrs_count > 1 && @flags[:fake_super]
+        raise UsageError.new(
+          "--fake-super conflicts with -XX: one keeps metadata in attributes, " \
+          "the other copies attributes as data")
       end
 
-      if compression? && @protocol < 30
-        raise UsageError.new(
-          "--protocol=#{@protocol} cannot compress: the negotiated method needs 30 or higher")
-      end
+      settle_protocol
 
       @ssh = SshOptions.new(program: @rsh_program, extra_args: @rsh_words,
         connect_timeout: @connect_timeout)
-      return unless @cvs
+    end
 
-      @rules.add("-C")
-      @rules.add(":C")
+    # A `--backup-dir` that names the destination's own directory is rsync's
+    # in-place backup scheme, not a directory: a replaced name becomes
+    # `name<suffix>` beside itself. rsync settles it while parsing, and refuses
+    # the pair whose suffix is empty, because that copy would land on the name it
+    # replaces ("--suffix cannot be empty when --backup-dir is the same as the
+    # dest dir", measured, exit 1).
+    private def settle_backup_dir : Nil
+      return unless @backup_dir_in_place
+
+      suffix = @backup_suffix
+      if suffix.nil? || suffix.empty?
+        raise UsageError.new(
+          "--suffix cannot be empty when --backup-dir is the same as the dest dir")
+      end
+
+      @backup_dir = nil
+      @flags[:backup] = true
+    end
+
+    # `--inplace` writes into the destination itself, so a `--partial-dir` — a
+    # copy built elsewhere and kept when the transfer stops — contradicts it.
+    # rsync refuses the pair by name and exits 1, and the core refuses it too,
+    # but only once a peer is being talked to; the parser answers first.
+    private def settle_inplace : Nil
+      return if @partial_dir.nil? || !@flags[:inplace]
+
+      raise UsageError.new("--inplace cannot be used with --partial-dir")
+    end
+
+    # Whether this run carries metadata in a block that protocol 30's
+    # byte-reduced integers spell, which is what both attribute switches need.
+    def attributes? : Bool
+      !@xattrs_count.zero? || @flags[:acls]
+    end
+
+    # The version every switch this run carries has a floor for, settled once:
+    # a caller that named no `--protocol` gets the floor, and one that named a
+    # lower version is told rather than silently overruled.
+    #
+    # Compression only exists as the protocol-30 name lists, and an extended
+    # attribute or an ACL block only exists in the byte-reduced form 30 added.
+    # rsync itself discovers the attribute half later, mid-handshake, and fails
+    # with a protocol error (measured: `-X --protocol=27` exits 2 after the
+    # server started); here the version is known at parse time, so the caller
+    # is answered before anything is spawned.
+    private def settle_protocol : Nil
+      if compression?
+        settle_floor(30, "cannot compress", "the negotiated method needs 30 or higher")
+      end
+      # `--prune-empty-dirs` is only readable from protocol 29, and it is the
+      # peer that says so: a stock rsync 3.5.0 receiver answers the option's
+      # own command line with "--prune-empty-dirs requires protocol 29 or
+      # higher (negotiated 27)" and exits 2. The version is one number for the
+      # whole transfer here, so the floor applies whichever end prunes.
+      if @flags[:prune_empty]
+        settle_floor(29, "cannot prune empty directories",
+          "--prune-empty-dirs needs a peer at protocol 29 or higher")
+      end
+      return unless attributes?
+
+      settle_floor(30, "cannot carry #{attribute_switches}",
+        "an attribute block is written with the byte-reduced form protocol 30 added")
+    end
+
+    # One switch's protocol floor: a caller that named no version gets the
+    # floor, and one that named a lower version is told rather than silently
+    # overruled.
+    private def settle_floor(floor : Int32, effect : String, reason : String) : Nil
+      return if @protocol >= floor
+
+      @protocol = floor unless @protocol_given
+      return if @protocol >= floor
+
+      raise UsageError.new("--protocol=#{@protocol} #{effect}: #{reason}")
+    end
+
+    # The attribute switches this run asks for, as a diagnostic names them.
+    private def attribute_switches : String
+      return "-A and -X" if @flags[:acls] && @xattrs_count.positive?
+
+      @flags[:acls] ? "-A" : "-X"
     end
 
     # `-e`, split on runs of spaces and tabs into one argv element each, the
@@ -708,6 +991,76 @@ module OpenRsyncCrystal
       raise UsageError.new("#{option}: #{text.inspect} is too large") if product >= Int64::MAX.to_f
 
       product.to_i64
+    end
+
+    # A directory option's value: the path, or nil when it names the
+    # destination's own directory (`.` or an empty word), plus the checks a path
+    # this side will spell on a peer's command line has to pass. A control byte
+    # would be read by the remote login shell as a separator rather than as part
+    # of a name.
+    def self.directory(option : String, value : String?) : String?
+      text = value.to_s
+      text.to_slice.each_with_index do |byte, index|
+        next unless byte < 0x20 || byte == 0x7f
+
+        code = byte.to_s(16).rjust(2, '0')
+        raise UsageError.new(
+          "#{option} holds a control byte (0x#{code}) at offset #{index}: #{text.inspect}")
+      end
+
+      return if text.empty? || text == "."
+
+      text
+    end
+
+    # An `--out-format` or `--log-file-format` format. The core's `LogFile`
+    # knows which escapes this port can fill, and a format holding another one
+    # is refused rather than expanded into a line that says something else; the
+    # refusal names the option and the escape.
+    def self.format(option : String, value : String?) : String
+      text = value.to_s
+      Core::LogFile::Format.parse(text, option)
+      text
+    rescue ex : Core::Error
+      raise UsageError.new(ex.message.to_s)
+    end
+
+    # `--log-file`'s name, which this side opens for writing. An empty word
+    # names no file, and a control byte would reach the open as something other
+    # than a path.
+    def self.log_name(value : String?) : String
+      text = value.to_s
+      raise UsageError.new("--log-file needs a file name") if text.empty?
+
+      text.to_slice.each_with_index do |byte, index|
+        next unless byte < 0x20 || byte == 0x7f
+
+        code = byte.to_s(16).rjust(2, '0')
+        raise UsageError.new(
+          "--log-file holds a control byte (0x#{code}) at offset #{index}: #{text.inspect}")
+      end
+
+      text
+    end
+
+    # One `--files-from` argument, split into the end that opens the list and
+    # the path. The grammar and its refusals are the core's `FilesFrom`, so the
+    # two sides of a transfer cannot disagree about what an argument means; its
+    # refusals are the caller's command line, so they surface as one.
+    def self.name_list(value : String?) : Core::FilesFrom::Source
+      Core::FilesFrom.parse_argument(value.to_s)
+    rescue ex : Core::Error
+      raise UsageError.new(ex.message.to_s)
+    end
+
+    # `--max-alloc`: rsync's own grammar and its own refusals, read through the
+    # core's `SizeArg` so the two sides of a transfer cannot disagree about what
+    # a value means. Its refusals are the caller's command line, so they surface
+    # as one.
+    def self.allocation(value : String?) : Int64
+      Core::SizeArg.parse_max_alloc(value.to_s)
+    rescue ex : Core::Error
+      raise UsageError.new(ex.message.to_s)
     end
 
     # A plain count, `--max-delete` and `--contimeout` being counts of things
