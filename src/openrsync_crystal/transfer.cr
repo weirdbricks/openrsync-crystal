@@ -23,6 +23,7 @@ module OpenRsyncCrystal
 
       mode, host = mode_and_host(source_ends, sink_end, remote)
       check_reports(mode)
+      check_name_list(host)
       names = names_for(sources)
 
       started = Time.instant
@@ -108,15 +109,36 @@ module OpenRsyncCrystal
 
     # `--files-from` names are relative to one source directory, so the option
     # only makes sense with exactly one.
+    #
+    # A list this side opens is read here, late, which is how rsync treats it
+    # too: the names are the file's, and the file may be standard input. A list
+    # the *far end* opens is never read here at all — the peer reads it, so this
+    # side hands over the source and no names (`Options#files_from_source`).
     private def names_for(sources : Array(String)) : Array(Core::FilesFrom::Name)?
-      path = @command.files_from_path
-      return if path.nil?
+      list = @command.files_from
+      return if list.nil?
+      raise UsageError.new("--files-from needs exactly one source") if sources.size != 1
+      return if list.remote?
 
-      if sources.size != 1
-        raise UsageError.new("--files-from needs exactly one source")
-      end
+      Core::FilesFrom.read_file(list.path, @command.options.from_delimiter)
+    end
 
-      Core::FilesFrom.read_file(path, @command.options.from_delimiter)
+    # A `--files-from=[HOST:]FILE` prefix has to name this transfer's far end and
+    # nothing else, which is rsync's own rule ("--files-from hostname is not the
+    # same as the transfer hostname", exit 1). An empty prefix is the `:` shortcut
+    # and names no host at all. Both ends of a transfer here are settled by now,
+    # so the answer comes before anything is spawned — the core would refuse the
+    # same pair deeper in, after the command line was built.
+    private def check_name_list(host : String) : Nil
+      list = @command.files_from
+      return if list.nil? || !list.remote?
+
+      prefix = list.host
+      return if prefix.nil? || prefix.empty? || prefix == host
+
+      raise UsageError.new(
+        "--files-from=#{prefix}:#{list.path}: the host prefix is not the transfer " \
+        "hostname #{host}")
     end
 
     private def push(host : String, sink : String, source_ends : Array(Endpoint),

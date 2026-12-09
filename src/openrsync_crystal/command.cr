@@ -378,8 +378,13 @@ module OpenRsyncCrystal
           delimiter: command.rule_delimiter)
         nil
       },
+      # `--files-from=[HOST:]FILE` is three shapes in one option: a file this
+      # side opens, `-` for standard input, and a file the far end opens. Which
+      # one it is is argv's business, and the core's `FilesFrom` reads the
+      # grammar — a daemon URL, a daemon module, a remote `-` and a control byte
+      # are all refused there, and all of them are the caller's command line.
       files_from: ->(command : Command, _on : Bool, value : String?) {
-        command.files_from_path = value.to_s
+        command.files_from = Command.name_list(value)
         nil
       },
       block_size: ->(command : Command, _on : Bool, value : String?) {
@@ -460,8 +465,15 @@ module OpenRsyncCrystal
     # How ssh is invoked, from `-e`: the program and the words after it.
     property ssh : SshOptions = SshOptions.new
 
-    # `--files-from` path, or nil. "-" means standard input.
-    property files_from_path : String? = nil
+    # `--files-from`, split into the end that opens the list and the path it
+    # opens, or nil when no list was named. `-` is standard input, and a
+    # `[HOST:]FILE` prefix names the far end.
+    property files_from : Core::FilesFrom::Source? = nil
+
+    # The path the list lives at, whichever end opens it, or nil.
+    def files_from_path : String?
+      @files_from.try(&.path)
+    end
 
     # `-v` minus a `-q`, in openrsync's spelling: a level below zero asks the
     # peer for `-q`, and once `-q` was given a later `-v` cannot raise it back.
@@ -707,7 +719,12 @@ module OpenRsyncCrystal
         log_format: @log_format,
         force_delete: @flags[:force_delete],
         from0: @flags[:from0],
-        files_from: !@files_from_path.nil?,
+        files_from: !@files_from.nil?,
+        # Only a list the *far end* opens is named in the record: a list this
+        # side read is already in hand, and naming its file would put
+        # `--files-from PATH` on the peer's command line, where the peer would
+        # read a file this side has already consumed.
+        files_from_source: @files_from.try { |list| list.remote? ? list : nil },
         hard_links: @flags[:hard_links],
         ignore_errors: @flags[:ignore_errors],
         ignore_existing: @flags[:ignore_existing],
@@ -889,6 +906,16 @@ module OpenRsyncCrystal
       end
 
       text
+    end
+
+    # One `--files-from` argument, split into the end that opens the list and
+    # the path. The grammar and its refusals are the core's `FilesFrom`, so the
+    # two sides of a transfer cannot disagree about what an argument means; its
+    # refusals are the caller's command line, so they surface as one.
+    def self.name_list(value : String?) : Core::FilesFrom::Source
+      Core::FilesFrom.parse_argument(value.to_s)
+    rescue ex : Core::Error
+      raise UsageError.new(ex.message.to_s)
     end
 
     # `--max-alloc`: rsync's own grammar and its own refusals, read through the

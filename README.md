@@ -162,6 +162,16 @@ Options are openrsync's names; `--help` lists the ones this command implements.
 `--stats`, `--progress` and `-i` print through the streams the caller passes in,
 which is how the specs assert on them.
 
+`--files-from` takes rsync's three shapes. `FILE` is read here, at transfer
+time, including `-` for standard input; `:FILE` is the shortcut for the far end
+of the transfer, and `HOST:FILE` is that end spelled out. A list on the far end
+is opened *there* and never read here: the path travels on the peer's command
+line, a push's peer forwards the names back to this side's sender, and a pull's
+peer builds its list from them. A `HOST:` prefix has to name this transfer's far
+end — rsync's own rule, refused before anything is spawned — and the daemon
+forms (`rsync://`, `host::module`), a remote `-` and a control byte are refused
+by name.
+
 ## Requirements
 
 Crystal >= 1.21.0, `ssh` on `PATH`, and stock `rsync` on the *remote* host. The

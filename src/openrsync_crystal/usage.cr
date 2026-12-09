@@ -35,7 +35,7 @@ module OpenRsyncCrystal
       \t[--exclude=pattern] [--exclude-from=file]
       \t[--fsync] [--preallocate] [--open-noatime]
       \t[--filter=rule, -f rule] [--include=pattern] [--include-from=file]
-      \t[--files-from=file]
+      \t[--files-from=[host:]file]
       \t[--force]
       \t[--from0, -0]
       \t[--group, -g]

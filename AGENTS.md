@@ -102,8 +102,12 @@ path and content only, because a real host may disagree about permissions.
   that named `--protocol=27` is refused even though rsync would let it run its
   own pruning locally. The alternative was a direction-dependent floor, and the
   direction is not known while argv is being read.
-- **A `--files-from` list is read by the CLI.** The core takes the parsed
-  names; which file they came from is argv's business.
+- **A `--files-from` list this side opens is read by the CLI.** The core takes
+  the parsed names; which file they came from is argv's business. A list on the
+  *far end* (`:FILE`, `HOST:FILE`) is the opposite: the peer opens it, so the
+  CLI hands over a `FilesFrom::Source` and no names at all, and the prefix is
+  checked against the transfer's far end here — before anything is spawned —
+  because only this side knows which end that is.
 - **`-e` is one word here too.** The shell has to quote it, exactly as
   openrsync expects, because the core splits it the same way.
 - **`-X` and `-A` raise the default protocol to 30**, and `-z` does too, for
