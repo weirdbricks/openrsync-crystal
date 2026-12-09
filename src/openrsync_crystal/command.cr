@@ -34,6 +34,7 @@ module OpenRsyncCrystal
       :copy_unsafe_links, :keep_dirlinks, :ignore_existing,
       :ignore_non_existing, :ignore_errors, :force_delete, :del_excl,
       :partial, :backup, :bit8, :from0, :omit_dir_times, :omit_link_times,
+      :acls, :fake_super,
     }
 
     # rsync switches this port declines on purpose, with the reason. Each is a
@@ -56,6 +57,7 @@ module OpenRsyncCrystal
       'B' => :block_size,
       'c' => :checksum,
       'C' => :cvs,
+      'A' => :acls,
       'D' => :devices_specials,
       'e' => :rsh,
       'f' => :filter,
@@ -85,6 +87,7 @@ module OpenRsyncCrystal
       'V' => :version,
       'W' => :whole_file,
       'x' => :one_file_system,
+      'X' => :xattrs,
       'z' => :compress,
     }
 
@@ -94,6 +97,7 @@ module OpenRsyncCrystal
     # the opposite of the default.
     LONG = {
       "8-bit-output"        => {:bit8, true},
+      "acls"                => {:acls, true},
       "archive"             => {:archive, true},
       "backup"              => {:backup, true},
       "backup-dir"          => {:backup_dir, true},
@@ -122,6 +126,7 @@ module OpenRsyncCrystal
       "exclude"             => {:exclude, true},
       "exclude-from"        => {:exclude_from, true},
       "existing"            => {:ignore_non_existing, true},
+      "fake-super"          => {:fake_super, true},
       "files-from"          => {:files_from, true},
       "filter"              => {:filter, true},
       "force"               => {:force_delete, true},
@@ -146,6 +151,7 @@ module OpenRsyncCrystal
       "min-size"            => {:min_size, true},
       "no-J"                => {:omit_link_times, false},
       "no-O"                => {:omit_dir_times, false},
+      "no-acls"             => {:acls, false},
       "no-R"                => {:relative, false},
       "no-W"                => {:whole_file, false},
       "no-devices"          => {:devices, false},
@@ -163,6 +169,7 @@ module OpenRsyncCrystal
       "no-specials"         => {:specials, false},
       "no-times"            => {:preserve_times, false},
       "no-whole-file"       => {:whole_file, false},
+      "no-xattrs"           => {:xattrs, false},
       "numeric-ids"         => {:numeric_ids, true},
       "one-file-system"     => {:one_file_system, true},
       "owner"               => {:preserve_uids, true},
@@ -188,6 +195,7 @@ module OpenRsyncCrystal
       "verbose"             => {:verbose, true},
       "version"             => {:version, true},
       "whole-file"          => {:whole_file, true},
+      "xattrs"              => {:xattrs, true},
     }
 
     # The switches that are more than one flag: `-a` and `-D` each set several,
@@ -278,7 +286,15 @@ module OpenRsyncCrystal
         nil
       },
       cvs: ->(command : Command, on : Bool, _value : String?) {
-        command.cvs = on
+        command.flags[:cvs_exclude] = on
+        nil
+      },
+      # `-X` is counted, not flagged: rsync's second `-X` is the copy-all mode,
+      # which carries rsync's own attribute names as data as well. A `--no-X`
+      # spelling resets the count instead of decrementing it, because rsync's
+      # `--no-xattrs` means "not at all".
+      xattrs: ->(command : Command, on : Bool, _value : String?) {
+        command.xattrs_count = on ? command.xattrs_count + 1 : 0
         nil
       },
       compress: ->(command : Command, on : Bool, _value : String?) {
@@ -453,7 +469,11 @@ module OpenRsyncCrystal
     # `--skip-compress`, the suffix list rsync gives the sending side.
     property skip_compress : String? = nil
 
-    property? cvs : Bool = false
+    # How many times `-X`/`--xattrs` was given: one carries extended
+    # attributes, and rsync's second one is the copy-all mode that carries
+    # rsync's own attribute names as data as well. The count is what says which
+    # of the two the options record gets.
+    property xattrs_count : Int32 = 0
 
     @basedir : Array(String) = [] of String
     @base_mode : Core::BaseMode = Core::BaseMode::Off
@@ -609,6 +629,7 @@ module OpenRsyncCrystal
         copy_unsafe_links: @flags[:copy_unsafe_links],
         del_excl: @flags[:del_excl],
         devices: @flags[:devices],
+        cvs_exclude: @flags[:cvs_exclude],
         force_delete: @flags[:force_delete],
         from0: @flags[:from0],
         files_from: !@files_from_path.nil?,
@@ -635,27 +656,73 @@ module OpenRsyncCrystal
         specials: @flags[:specials],
         update: @flags[:update],
         whole_file: @flags[:whole_file],
+        xattrs: @xattrs_count.positive?,
+        copy_all_xattrs: @xattrs_count > 1,
+        acls: @flags[:acls],
+        fake_super: @flags[:fake_super],
       )
 
-      # Compression only exists as the protocol-30 name lists, so `-z` with no
-      # `--protocol` raises the announcement to the oldest version that has
-      # them. A caller that named a lower one is told, rather than silently
-      # having its protocol overruled.
-      if compression? && @protocol < 30 && !@protocol_given
-        @protocol = 30
+      # The one combination of the attribute switches that cannot mean
+      # anything: the doubled `-X` copies rsync's own metadata names as data,
+      # and `--fake-super` keeps metadata in exactly those names. Stock rsync
+      # 3.5.0 refuses the pair ("--fake-super conflicts with -XX", exit 1), and
+      # so does the core, so the caller is told here — before a peer is
+      # spawned.
+      if @xattrs_count > 1 && @flags[:fake_super]
+        raise UsageError.new(
+          "--fake-super conflicts with -XX: one keeps metadata in attributes, " \
+          "the other copies attributes as data")
       end
 
-      if compression? && @protocol < 30
-        raise UsageError.new(
-          "--protocol=#{@protocol} cannot compress: the negotiated method needs 30 or higher")
-      end
+      settle_protocol
 
       @ssh = SshOptions.new(program: @rsh_program, extra_args: @rsh_words,
         connect_timeout: @connect_timeout)
-      return unless @cvs
+    end
 
-      @rules.add("-C")
-      @rules.add(":C")
+    # Whether this run carries metadata in a block that protocol 30's
+    # byte-reduced integers spell, which is what both attribute switches need.
+    def attributes? : Bool
+      !@xattrs_count.zero? || @flags[:acls]
+    end
+
+    # The version every switch this run carries has a floor for, settled once:
+    # a caller that named no `--protocol` gets the floor, and one that named a
+    # lower version is told rather than silently overruled.
+    #
+    # Compression only exists as the protocol-30 name lists, and an extended
+    # attribute or an ACL block only exists in the byte-reduced form 30 added.
+    # rsync itself discovers the attribute half later, mid-handshake, and fails
+    # with a protocol error (measured: `-X --protocol=27` exits 2 after the
+    # server started); here the version is known at parse time, so the caller
+    # is answered before anything is spawned.
+    private def settle_protocol : Nil
+      if compression?
+        settle_floor(30, "cannot compress", "the negotiated method needs 30 or higher")
+      end
+      return unless attributes?
+
+      settle_floor(30, "cannot carry #{attribute_switches}",
+        "an attribute block is written with the byte-reduced form protocol 30 added")
+    end
+
+    # One switch's protocol floor: a caller that named no version gets the
+    # floor, and one that named a lower version is told rather than silently
+    # overruled.
+    private def settle_floor(floor : Int32, effect : String, reason : String) : Nil
+      return if @protocol >= floor
+
+      @protocol = floor unless @protocol_given
+      return if @protocol >= floor
+
+      raise UsageError.new("--protocol=#{@protocol} #{effect}: #{reason}")
+    end
+
+    # The attribute switches this run asks for, as a diagnostic names them.
+    private def attribute_switches : String
+      return "-A and -X" if @flags[:acls] && @xattrs_count.positive?
+
+      @flags[:acls] ? "-A" : "-X"
     end
 
     # `-e`, split on runs of spaces and tabs into one argv element each, the

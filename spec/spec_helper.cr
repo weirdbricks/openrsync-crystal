@@ -57,3 +57,64 @@ module TreeAssertions
     (File.info(path).permissions.value & 0o777).to_s(8)
   end
 end
+
+# The fixtures and the fake remote shell every interop spec needs: a source
+# tree with a file, an empty file, a nested tree and a symlink, a sink, and a
+# stand-in for ssh that joins the remote words with spaces and hands them to a
+# shell — which is exactly what ssh does with a remote command, so the peer
+# really is a stock `rsync --server`.
+module InteropTrees
+  # The stand-in runs as `<program> <host> <remote words...>`, so the host is
+  # `$1` and the rest is the command a remote login shell would run. Each run
+  # appends that command to `$OPENRSYNC_CLI_ARGV` when the variable is set, so a
+  # spec can assert on what the peer was told as well as on what it did.
+  STAND_IN = "#!/bin/sh\nhost=\"$1\"; shift\n" \
+             "if [ -n \"$OPENRSYNC_CLI_ARGV\" ]; then printf '%s\\n' \"$*\" >> \"$OPENRSYNC_CLI_ARGV\"; fi\n" \
+             "exec /bin/sh -c \"$*\"\n"
+
+  # One scratch root per test, removed afterwards: the source, the sink and the
+  # stand-in share it so a failed transfer leaves nothing behind.
+  private def with_trees(&)
+    root = scratch_root
+    source = File.join(root, "source")
+    dest = File.join(root, "dest")
+    Dir.mkdir_p(source)
+    Dir.mkdir_p(dest)
+    build_fixture(source)
+    program = script(root, STAND_IN)
+
+    begin
+      yield source, dest, program
+    ensure
+      FileUtils.rm_rf(root)
+    end
+  end
+
+  # A scratch root without the fixture, for a spec that needs its own shape.
+  private def scratch_root : String
+    root = File.join(Dir.tempdir, "openrsync-cli-#{Random::Secure.hex(4)}")
+    Dir.mkdir_p(root)
+    root
+  end
+
+  private def script(root : String, body : String) : String
+    path = File.join(root, "stand-in-#{Random::Secure.hex(3)}")
+    File.write(path, body)
+    File.chmod(path, 0o755)
+    path
+  end
+
+  private def build_fixture(root : String) : Nil
+    {
+      "hello.txt"         => "hello\n",
+      "empty.txt"         => "",
+      "sub/nested.txt"    => "nested line\n" * 64,
+      "sub/deep/more.txt" => "deeper\n" * 32,
+    }.each do |name, text|
+      path = File.join(root, name)
+      Dir.mkdir_p(File.dirname(path))
+      File.write(path, text)
+    end
+    File.symlink("hello.txt", File.join(root, "hello.link"))
+  end
+end

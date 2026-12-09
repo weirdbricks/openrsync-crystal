@@ -98,6 +98,13 @@ path and content only, because a real host may disagree about permissions.
   names; which file they came from is argv's business.
 - **`-e` is one word here too.** The shell has to quote it, exactly as
   openrsync expects, because the core splits it the same way.
+- **`-X` and `-A` raise the default protocol to 30**, and `-z` does too, for
+  the reasons above and below. An attribute block is written with the
+  byte-reduced integers 30 added, so a run asking for one announces 30 unless
+  the caller named a version; a caller that named a lower one is refused by
+  name before anything is spawned, where rsync fails mid-handshake with a
+  protocol error (measured: `rsync -a -X --protocol=27` exits 2 after the
+  server started).
 - **`-z` raises the default protocol to 30.** Compression exists only over the
   protocol-30 negotiation or a named method only a protocol-30 rsync knows, so
   a bare `-z` announces 30 rather than 27. A caller that named a lower

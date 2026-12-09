@@ -13,6 +13,7 @@ module OpenRsyncCrystal
       is not supported.
 
       \t[--archive, -a]                  same as -rlptgoD
+      \t[--acls, -A] [--xattrs, -X] [--fake-super]
       \t[--backup, -b]
       \t[--backup-dir=dir]
       \t[--block-size=size, -B size]
@@ -75,8 +76,11 @@ module OpenRsyncCrystal
 
       `--iconv` is refused by name rather than read: this port declines name
       conversion deliberately and never sends the peer's charset, so nothing
-      crosses the wire that a stock peer would have to convert. ACLs and
-      xattrs have no switch here at all, so those stay unknown options.
+      crosses the wire that a stock peer would have to convert.
+
+      `-X` and `-A` carry extended attributes and access control lists, and a
+      doubled `-X` is rsync's copy-all mode. Both need protocol 30 and raise
+      the default to it.
       TEXT
 
     def text : String

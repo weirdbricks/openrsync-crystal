@@ -56,8 +56,9 @@ those versions.
   by itself, as rsync's does.
 - **`-i` on a push** is refused: itemizing is the receiving side's report, and
   a remote receiver has no channel back at protocol 27.
-- **ACLs, xattrs, `--out-format`, `--address`, `--port`** are not implemented;
-  they are unknown options rather than silently ignored ones.
+- **`--address` and `--port`** are not implemented; they are unknown options
+  rather than silently ignored ones. ACLs, xattrs, `--out-format` and the log
+  file are carried, and described under "Attributes and logging" below.
 - **`--iconv`** is refused by name rather than as an unknown option: filename
   conversion is the arrival-order index space, the same structural change
   incremental recursion would need, and it buys nothing on its own. No charset
@@ -68,6 +69,29 @@ those versions.
   usage, as openrsync's does.
 - **Long-option abbreviations** (`--del` for `--delete`) only work where they
   are aliases; there is no prefix matching.
+
+## Attributes
+
+`-X`/`--xattrs` carries extended attributes, `-A`/`--acls` carries access
+control lists, and a doubled `-X` (`-XX`) is rsync's copy-all mode, which sends
+rsync's own `user.rsync.%` names as ordinary data as well. `--fake-super` keeps
+the owner, mode and device a receiver may not apply in `user.rsync.%stat`
+instead, and a sending side describes that stored stat in place of the file's
+own. The ACL half of `--fake-super` is not implemented by the core, so a
+fake-super receiver applies an ACL through `-A`'s ordinary path and stores none.
+
+Both attribute switches need protocol 30, which is the version that spells an
+attribute block with byte-reduced integers. `-X` and `-A` therefore raise the
+announcement to 30 when no `--protocol` was named, and a caller that named a
+lower one is refused before anything is spawned — rsync itself fails later,
+mid-handshake, with a protocol error.
+
+An attribute name can be filtered with rsync's `x` rule modifier:
+`--filter='-x user.skip'` keeps that name out of the transfer. One such rule
+switches the *whole* namespace policy over to the caller, exactly as rsync's
+manual describes, so the rules are then the only answer to what travels. Only a
+name that is not `system.*` may be removed from the sink, which is this port's
+own rule: a file system's own attribute is not `-X`'s to take away.
 
 ## Exit status
 

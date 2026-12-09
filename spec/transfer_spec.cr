@@ -7,10 +7,7 @@ require "./spec_helper"
 class TransferTest < Minitest::Test
   include CLIHelpers
   include TreeAssertions
-
-  # The stand-in runs as `<program> <host> <remote words...>`, so the host is
-  # `$1` and the rest is the command a remote login shell would run.
-  STAND_IN = "#!/bin/sh\nhost=\"$1\"; shift\nexec /bin/sh -c \"$*\"\n"
+  include InteropTrees
 
   def test_a_push_reaches_stock_rsync_through_the_remote_shell
     with_trees do |source, dest, program|
@@ -281,44 +278,5 @@ class TransferTest < Minitest::Test
       assert_equal 255, status
       assert_includes diagnostics, "Permission denied"
     end
-  end
-
-  # One scratch root per test, removed afterwards: the source, the sink and
-  # the stand-in share it so a failed transfer leaves nothing behind.
-  private def with_trees(&)
-    root = File.join(Dir.tempdir, "openrsync-cli-#{Random::Secure.hex(4)}")
-    source = File.join(root, "source")
-    dest = File.join(root, "dest")
-    Dir.mkdir_p(source)
-    Dir.mkdir_p(dest)
-    build_fixture(source)
-    program = script(root, STAND_IN)
-
-    begin
-      yield source, dest, program
-    ensure
-      FileUtils.rm_rf(root)
-    end
-  end
-
-  private def script(root : String, body : String) : String
-    path = File.join(root, "stand-in-#{Random::Secure.hex(3)}")
-    File.write(path, body)
-    File.chmod(path, 0o755)
-    path
-  end
-
-  private def build_fixture(root : String) : Nil
-    {
-      "hello.txt"         => "hello\n",
-      "empty.txt"         => "",
-      "sub/nested.txt"    => "nested line\n" * 64,
-      "sub/deep/more.txt" => "deeper\n" * 32,
-    }.each do |name, text|
-      path = File.join(root, name)
-      Dir.mkdir_p(File.dirname(path))
-      File.write(path, text)
-    end
-    File.symlink("hello.txt", File.join(root, "hello.link"))
   end
 end

@@ -1,5 +1,7 @@
 require "./endpoint_spec"
+require "./attribute_options_spec"
 require "./command_spec"
 require "./cli_spec"
 require "./transfer_spec"
+require "./attribute_interop_spec"
 require "./real_ssh_spec"

@@ -159,13 +159,15 @@ class CommandTest < Minitest::Test
     end
   end
 
-  # `-C` adds its rules after the loop, so the ignore list comes after every
-  # rule the caller named, as openrsync's does.
-  def test_cvs_exclude_adds_its_rules_last
+  # `-C` is an option field the core's own roles expand — the side that holds
+  # the tree being sent adds the ignore list — so the parser keeps only the
+  # rules the caller named and the peer hears the `C` letter.
+  def test_cvs_exclude_is_an_option_rather_than_a_rule
     command = Command.parse(%w[-C --exclude=*.tmp src/ dest])
 
+    assert command.options.cvs_exclude
+    assert_equal 1, command.rules.rules.size
     assert_equal "*.tmp", command.rules.rules.first.pattern
-    assert command.rules.rules.size > 1
   end
 
   def test_files_from_names_the_file_and_the_switch
