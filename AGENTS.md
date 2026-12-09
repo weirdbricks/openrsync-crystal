@@ -68,26 +68,76 @@ When no remote host is at hand, the ssh shard's
 `openrsync-crystal-ssh/spec/support/local_sshd.sh` starts stock rsync and an
 sshd in a container on `127.0.0.1` and prints the exports to run the spec with.
 
-## Blocked on the ssh shard
+## The connection switches
 
-Two options are refused by name rather than carried, because the decision they
-make happens inside `openrsync-crystal-ssh`'s transport, which does not expose
-it yet:
+Three options change the connection rather than the transfer, and all three are
+carried by the core and the ssh transport now. `Command` parses them, `Transfer`
+hands them to `SshTransport.connect`, and nothing here builds a word list or a
+capability string of its own.
 
-- `--secluded-args`/`-s` and `--protect-args`: the core builds the secluded word
-  list (`ServerArgs.protected_arguments`) and writes it
-  (`Handshake.client(arguments:)`), and `ServerArgs.build` takes `protect_args`
-  to stop the command line. The shard's `Command.build` and `Transport.connect`
-  pass neither, so the letter and the words cannot both be sent.
-- `--inc-recursive`: the `i` letter comes from `ServerArgs.build(inc_recurse:)`,
-  and honouring it needs `Session.new(inc_recurse_requested:)`. The shard's
-  `Transport.connect` builds the session with neither.
+- **`-s`/`--secluded-args`/`--protect-args`** sets `Command#protect_args?`, which
+  `Transfer` passes to the transport as `protect_args:`. The transport stops the
+  remote command line at the letter (`ServerArgs.build(protect_args:)`) and
+  writes the words it took off that line
+  (`ServerArgs.protected_arguments` → `Handshake.client(arguments:)`), so the
+  flag and the list travel together and a peer is never told `-s` without them.
+  `--no-secluded-args` clears the flag.
+- **`--inc-recursive`** sets `Command#inc_recurse_requested?`, and `finish`
+  settles `Command#inc_recurse?` from the core's
+  `ServerArgs.asks_for_inc_recurse?` — through the ssh shard's
+  `Command.asks_inc_recurse?`, which is that same predicate plus the one
+  refusal a chunked list needs (below protocol 30 there is no capability string
+  to carry the `i`). The switch raises the default protocol to 30 the way `-z`
+  and `-X` do, and a caller that named a lower `--protocol` is refused by name
+  at parse time. The answer is then passed to the transport, which builds both
+  the letter and `Session.new(inc_recurse_requested:)` from it. **Never
+  re-derive it**: two answers to that question is one side reading a chunked
+  stream as a single list. `--no-inc-recursive` clears the request.
+- **`--checksum-choice=NAME`/`--cc=NAME`** sets `Command#checksum_choice`, which
+  goes into `Options` as well as to the session. The names are rsync's menu
+  (`xxh128 xxh3 xxh64 md5 md4`, `Command::CHECKSUM_CHOICES`) read through the
+  core's `Checksum::Algorithm.parse`, so `xxhash` works and `auto` means the
+  name lists, as it does for rsync. A name outside the menu, and rsync's
+  two-digest form (`--cc=xxh64,md5`), are refused by name: this port has one
+  digest for both a transfer and `--checksum`.
 
-The fix is one shard deeper: `Transport.open`/`connect` and `Command.build` need
-`protect_args:`/`arguments:` and `inc_recurse:`, and `Session.new` needs
-`inc_recurse_requested:` (and, for `--checksum-choice`, `checksum_choice:`).
-Until a release of that shard carries them, both switches stay refused with the
-reason, and the CLI never asks for a chunked list or a secluded command line.
+Measured against stock rsync 3.5.0 through the `-e` stand-in (`spec/spec_helper`
+`peer_argv` and `peer_wire`), and pinned in `spec/connection_interop_spec.cr`
+and `spec/checksum_interop_spec.cr`:
+
+| command | stock rsync 3.5.0 | this port |
+|---|---|---|
+| `-a -s` push | `rsync --server -slogDtpre.iLsfxCIvu`, then `rsync\0.\0<dest>\0\0` on the connection | `rsync --server … -t -s`, then the same word list |
+| `-a -s` pull | `rsync --server --sender -slogDtpre.iLsfxCIvu`, then `rsync\0.\0<src>/\0\0` | `rsync --server --sender … -t -s`, then the same word list |
+| `-a --inc-recursive` (raises to 30) | `-e.iLsfxCIvu` in the letters | `-e.ifxCv` (same `i`) |
+| `-a --inc-recursive --protocol=27` | letter dropped silently, exit 0 | refused by name, exit 1, nothing spawned |
+| `-a --checksum-choice=xxh64` | `--checksum-choice=xxh64` | `--checksum-choice xxh64` (a stock server reads both) |
+| `-a --cc=auto` | nothing written | nothing written |
+
+A `--secluded-args` run escapes nothing, because no login shell sees the words;
+a run without it shell-quotes a remote path that holds a space instead. Both
+were measured.
+
+## The refusal list, re-checked
+
+Every refusal kept here was re-checked against the core and the transport after
+both grew the connection options. None was dropped: the three that had been
+waiting on the transport are carried above, and the rest still hold.
+
+- `-i`, `--out-format` and `--log-file` on a push stay refused: the wire now
+  *keeps* a peer's non-data frames (`Wire#peer_messages`), but no role reads
+  them, so a remote receiver's report still cannot be printed here.
+- `--iconv` stays refused: the core still does not carry name conversion and
+  never puts a charset on the peer's command line.
+- `--use-qsort` stays refused: rsync 3.5.0 answers "unknown option" (measured
+  again), and the list order is the protocol's.
+- The parse-time refusals the core also makes (`--inplace` beside
+  `--partial-dir`, `--fake-super` beside `-XX`, an empty `--suffix` for
+  `--backup-dir=.`, a `--files-from` host prefix that is not the transfer's,
+  `--compress-choice=lz4` without liblz4) stay where they are: they answer
+  before anything is spawned, which is earlier than the core can.
+- Daemon forms, both-ends-remote, mixed remote and local sources, the `--protocol`
+  range and the per-switch protocol floors are unchanged.
 
 ## Gates
 
@@ -107,16 +157,44 @@ stock `rsync --server` locally, so push, pull, quoting, rules and
 the same over a real ssh session when a host is named, and compares trees by
 path and content only, because a real host may disagree about permissions.
 
+Two helpers in `spec/spec_helper.cr` reach the connection itself:
+
+- `peer_argv` points the stand-in at a log file, so a spec can read back the
+  remote command line the peer was handed.
+- `peer_wire` uses `WIRE_STAND_IN`, which reads exactly as many bytes off the
+  connection as the spec's expected word list is long, keeps them, and then puts
+  them back in front of the rest of the stream (`{ cat "$WIRE"; cat; } | …`). The
+  peer therefore still sees a whole connection and the transfer still happens,
+  so one run asserts both what travelled before the version banner and that the
+  run worked.
+
 ## Deliberate divergences from the C
 
 - **`-h` is the usage.** openrsync's `-h` prints the usage and rsync's means
   human-readable; this command follows openrsync because it does not implement
   human-readable sizes.
 - **`-i` is refused on a push**, and so are `--out-format` and `--log-file`.
-  The itemized line is the receiving side's report, and at protocol 27 the core
-  has no channel for the peer's log lines, so a push would silently print
-  nothing. A format this port cannot fill is refused at parse time as well,
-  where stock rsync drops the escape.
+  The itemized line is the receiving side's report, and no role here reads the
+  peer's non-data frames (the wire keeps them, bounded, but nothing prints
+  them), so a push would silently print nothing. A format this port cannot fill
+  is refused at parse time as well, where stock rsync drops the escape.
+- **`--inc-recursive` below protocol 30 is refused, not dropped.** The `i`
+  letter travels in the protocol-30 capability string, so a request made at 27
+  can only be honoured by ignoring it. Stock rsync 3.5.0 ignores it silently
+  (measured: the same command line runs, exits 0 and writes no `i`); this port
+  raises the default to 30 instead, and a caller that named a lower
+  `--protocol` gets a usage error before anything is spawned, because a
+  transfer that is not the one asked for is worse than a refusal.
+- **`--checksum-choice` is written as two words on the peer's command line.**
+  Stock rsync 3.5.0 writes `--checksum-choice=xxh64`; this port's builder writes
+  `--checksum-choice xxh64`, the form rsync's own `server_options()` uses for a
+  value that must not be read as a path. A stock server reads both (measured),
+  and the digest is honoured at every protocol this port speaks.
+- **`--cc=auto` writes nothing, and `--cc=xxh64,md5` is refused.** The first is
+  rsync's "let the name lists pick", which is the state a run with no name is
+  already in. The second names the transfer digest and the `--checksum` digest
+  apart, and this port has one digest for both, so it is refused by name rather
+  than half-honoured.
 - **`-m` raises the default protocol to 29, whichever end prunes.** A stock
   rsync 3.5.0 receiver refuses `--prune-empty-dirs` on its own command line
   below 29, and the version is one number for both ends here, so a `-m` pull
