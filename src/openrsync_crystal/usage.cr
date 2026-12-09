@@ -88,9 +88,9 @@ module OpenRsyncCrystal
       doubled `-X` is rsync's copy-all mode. Both need protocol 30 and raise
       the default to it.
 
-      `--checksum-choice` takes one of #{Command::CHECKSUM_CHOICES.join(", ")} (rsync's own
-      menu) and puts it on the peer's command line, so both ends skip the
-      protocol-30 name lists and use that digest.
+      `--checksum-choice` takes one of #{Command::CHECKSUM_CHOICES.join(", ")},
+      rsync's own menu, and puts it on the peer's command line: both ends then
+      skip the protocol-30 name lists and use that digest.
 
       `--secluded-args`/`-s` stops the remote command line right after the
       switches and sends the rest of it — the value options, the full stop and
