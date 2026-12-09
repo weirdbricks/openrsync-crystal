@@ -1,52 +1,126 @@
 require "./spec_helper"
 
-# The two switches that would change the *connection* rather than the transfer,
-# and that this shard cannot carry yet: `--secluded-args`/`-s` moves the rest of
-# the remote command line onto the wire, and `--inc-recursive` asks for a
-# chunked file list. Both are decided by the ssh shard's transport, so both are
-# refused by name with the reason instead of being accepted and dropped.
+# The two switches that change the *connection* rather than the transfer:
+# `--secluded-args`/`-s`, which stops the remote command line and moves the rest
+# of it onto the stream, and `--inc-recursive`, which asks for a file list that
+# arrives in chunks during the transfer.
 #
-# The `--no-` forms name the state this port is always in, so they are accepted
-# and change nothing — which is also what rsync 3.5.0 does with them.
+# Neither is decided here. The words are the core's
+# (`ServerArgs.protected_arguments`), the letter and the session are the ssh
+# transport's, and what a run really asks for is the core's own
+# `ServerArgs.asks_for_inc_recurse?`. What argv owns is the flag, the protocol
+# floor the letter needs, and the refusal when the protocol cannot carry it.
 class ConnectionOptionTest < Minitest::Test
-  def test_the_short_spelling_of_secluded_args_is_refused
-    error = assert_raises(UsageError) { Command.parse(%w[-as src/ dest]) }
+  include CLIHelpers
 
-    assert_includes error.message.to_s, "-s is refused"
-    assert_includes error.message.to_s, "word list"
+  # `-s` in a cluster and on its own are the same switch, and neither changes
+  # anything else about the run: the letter is not a transfer option, so the
+  # version this side announces stays where it was.
+  def test_the_short_spelling_of_secluded_args_is_carried
+    clustered = Command.parse(%w[-as src/ dest])
+    separate = Command.parse(%w[-a -s src/ dest])
+
+    [clustered, separate].each do |command|
+      assert command.protect_args?
+      assert command.options.recursive
+      assert_equal 27, command.protocol
+    end
   end
 
-  def test_both_long_spellings_of_secluded_args_are_refused
+  # `--protect-args` is the spelling rsync kept as an alias, and both have to
+  # mean exactly what `-s` means.
+  def test_both_long_spellings_of_secluded_args_are_carried
     %w[--secluded-args --protect-args].each do |word|
-      error = assert_raises(UsageError) { Command.parse([word, "src/", "dest"]) }
+      command = Command.parse(["-a", word, "src/", "dest"])
 
-      assert_includes error.message.to_s, "#{word} is refused"
-      assert_includes error.message.to_s, "ssh transport"
+      assert command.protect_args?, word
+      assert_equal ["src/", "dest"], command.operands
     end
   end
 
   # rsync 3.5.0 accepts `--no-secluded-args` (measured), and the state it names
-  # is the one every run here is in, so it is read and changes nothing.
-  def test_the_negation_of_secluded_args_changes_nothing
+  # is the one a run with no letter is in, so it is read and changes nothing.
+  def test_the_negation_of_secluded_args_clears_it
     command = Command.parse(%w[-a --no-secluded-args src/ dest])
 
+    refute command.protect_args?
     assert command.options.recursive
     assert_equal 27, command.protocol
   end
 
-  def test_inc_recursive_is_refused
-    error = assert_raises(UsageError) { Command.parse(%w[--inc-recursive src/ dest]) }
+  # A `--no-` form is the state after it, not before it: the words are read in
+  # order, so the last spelling of a flag is the one that stands.
+  def test_a_later_negation_wins_over_an_earlier_letter
+    command = Command.parse(%w[-s --no-secluded-args src/ dest])
 
-    assert_includes error.message.to_s, "--inc-recursive is refused"
-    assert_includes error.message.to_s, "chunked file list"
+    refute command.protect_args?
   end
 
-  def test_the_negation_of_inc_recursive_changes_nothing
-    command = Command.parse(%w[-a --no-inc-recursive src/ dest])
+  # `--inc-recursive` raises the announcement to 30 the way `-z` and `-X` do:
+  # the letter travels in the protocol-30 capability string, so a run that did
+  # not name a version has to announce one that can carry it.
+  def test_inc_recursive_raises_the_default_protocol
+    command = Command.parse(%w[-a --inc-recursive src/ dest])
 
-    assert command.options.recursive
+    assert_equal 30, command.protocol
+    assert command.inc_recurse_requested?
+    assert command.inc_recurse?
+  end
+
+  # The decision is the core's, not the CLI's: whatever it answers for these
+  # options at this version is what the run does.
+  def test_the_decision_is_the_cores_own_answer
+    [%w[-a --inc-recursive], %w[-d --inc-recursive]].each do |words|
+      command = Command.parse(words + %w[src/ dest])
+
+      assert_equal Core::ServerArgs.asks_for_inc_recurse?(command.options,
+        command.protocol), command.inc_recurse?, words.join(" ")
+    end
+  end
+
+  # The core's own rule disarms the letter for a delete timing that cannot take
+  # a list arriving mid-transfer, and for a run that walks nothing. The request
+  # is still a request, so the protocol floor stays; what the run then does is
+  # one list, which is the core's answer rather than a second one taken here.
+  def test_a_run_the_core_disarms_still_announces_the_version
+    [%w[-a --delete-before], %w[-d]].each do |words|
+      command = Command.parse(words + %w[--inc-recursive src/ dest])
+
+      assert_equal 30, command.protocol, words.join(" ")
+      assert command.inc_recurse_requested?, words.join(" ")
+      refute command.inc_recurse?, words.join(" ")
+    end
+  end
+
+  def test_the_negation_of_inc_recursive_turns_it_off
+    command = Command.parse(%w[-a --inc-recursive --no-inc-recursive src/ dest])
+
+    refute command.inc_recurse_requested?
+    refute command.inc_recurse?
     assert_equal 27, command.protocol
     assert_equal ["src/", "dest"], command.operands
+  end
+
+  # Below 30 there is no capability string for the letter to travel in, so the
+  # request can only be honoured by dropping it. Stock rsync 3.5.0 drops it
+  # silently there (measured: the same command line runs, exits 0 and writes no
+  # `i`); this port refuses by name instead, before anything is spawned.
+  def test_inc_recursive_below_the_protocol_that_carries_it_is_refused
+    error = assert_raises(UsageError) do
+      Command.parse(%w[-a --inc-recursive --protocol=27 src/ dest])
+    end
+
+    assert_includes error.message.to_s, "--inc-recursive"
+    assert_includes error.message.to_s, "protocol 30 or higher"
+  end
+
+  def test_the_refusal_is_a_syntax_error_status
+    status, output, diagnostics = run_cli(
+      %w[-a --inc-recursive --protocol=29 src/ dest])
+
+    assert_equal 1, status
+    assert_empty output
+    assert_includes diagnostics, "--inc-recursive needs a peer at protocol 30"
   end
 
   # `--inc-recurse` is not a rsync spelling at all (measured: "unknown option"),

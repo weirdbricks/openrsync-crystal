@@ -93,9 +93,17 @@ module OpenRsyncCrystal
     end
 
     # The reports are the receiving side's, and a remote receiver's never reach
-    # this process's stdout: the core has no channel for a peer's log lines at
-    # protocol 27, so a push would silently report nothing at all. Every switch
-    # that asks for one is refused by name rather than accepted and dropped.
+    # this process's stdout, so a push would silently report nothing at all.
+    # Every switch that asks for one is refused by name rather than accepted and
+    # dropped.
+    #
+    # Re-checked against the core and the ssh transport once both grew their
+    # connection options, and still refused: the wire now *keeps* a peer's
+    # non-data frames (`Wire#peer_messages`, bounded and truncated), but no role
+    # reads them and nothing here can turn one into the itemized line or the log
+    # line it was, so `-i` on a push would still print nothing. Printing a
+    # remote receiver's report is a feature of its own, not a switch this side
+    # can pass along.
     private def check_reports(mode : Symbol) : Nil
       return unless mode == :sender
       return unless @command.itemize? || @command.out_format || @command.log_file
@@ -177,7 +185,8 @@ module OpenRsyncCrystal
       outcome = SshTransport.connect(options, :sender,
         host: host, ssh: @command.ssh, sink: sink,
         verbose: @command.verbose, stderr_sink: @diagnostics,
-        protocol: @command.protocol) do |session|
+        protocol: @command.protocol, inc_recurse: @command.inc_recurse?,
+        protect_args: @command.protect_args?) do |session|
         sender = Core::Sender.new(session, options, source_ends.map(&.path),
           @command.rules, names)
         sender.progress = Core::Progress.new(@output) if @command.progress?
@@ -195,7 +204,8 @@ module OpenRsyncCrystal
       outcome = SshTransport.connect(options, :receiver,
         host: host, ssh: @command.ssh, sources: remote_sources,
         verbose: @command.verbose, stderr_sink: @diagnostics,
-        protocol: @command.protocol) do |session|
+        protocol: @command.protocol, inc_recurse: @command.inc_recurse?,
+        protect_args: @command.protect_args?) do |session|
         receiver = Core::Receiver.new(session, options, sink, @command.rules, names)
         receiver.itemize_io = @output if @command.itemize? || @command.out_format
         receiver.progress = Core::Progress.new(@output) if @command.progress?

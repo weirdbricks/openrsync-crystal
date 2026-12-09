@@ -73,15 +73,17 @@ module InteropTrees
              "exec /bin/sh -c \"$*\"\n"
 
   # One scratch root per test, removed afterwards: the source, the sink and the
-  # stand-in share it so a failed transfer leaves nothing behind.
-  private def with_trees(&)
+  # stand-in share it so a failed transfer leaves nothing behind. *body* is the
+  # stand-in's script, so a spec that has to watch the connection asks for
+  # `WIRE_STAND_IN` instead of the plain one.
+  private def with_trees(body : String = STAND_IN, &)
     root = scratch_root
     source = File.join(root, "source")
     dest = File.join(root, "dest")
     Dir.mkdir_p(source)
     Dir.mkdir_p(dest)
     build_fixture(source)
-    program = script(root, STAND_IN)
+    program = script(root, body)
 
     begin
       yield source, dest, program
@@ -103,6 +105,46 @@ module InteropTrees
       yield log
     ensure
       previous ? (ENV["OPENRSYNC_CLI_ARGV"] = previous) : ENV.delete("OPENRSYNC_CLI_ARGV")
+      FileUtils.rm_rf(root)
+    end
+  end
+
+  # A stand-in that also keeps the first words the client writes on the
+  # connection, which is where `--secluded-args` puts everything the remote
+  # command line gave up. It reads exactly as many bytes as the spec expects to
+  # find, records them, and then puts them back in front of the rest of the
+  # stream, so the peer it runs still sees the whole connection and the transfer
+  # still happens: one run proves both what travelled and that it worked.
+  WIRE_STAND_IN = STAND_IN.sub(
+    "exec /bin/sh -c \"$*\"\n",
+    "timeout 2 dd bs=1 count=\"$OPENRSYNC_CLI_WIRE_BYTES\" " \
+    "of=\"$OPENRSYNC_CLI_WIRE\" 2>/dev/null\n" \
+    "{ cat \"$OPENRSYNC_CLI_WIRE\"; cat; } | exec /bin/sh -c \"$*\"\n")
+
+  # Points the wire-recording stand-in (`with_trees(WIRE_STAND_IN)`) at a log and
+  # a wire file for one run. *expected* is the word list the spec believes
+  # travels before the version banner; its own length is what the stand-in reads,
+  # so the bytes asserted on are the bytes asked for.
+  private def peer_wire(expected : Array(String), &)
+    root = scratch_root
+    wire = File.join(root, "wire.bin")
+    log = File.join(root, "argv.log")
+    File.write(log, "")
+    File.write(wire, "")
+    frame = expected.map { |word| "#{word}\0" }.join + "\0"
+    settings = {
+      "OPENRSYNC_CLI_ARGV"       => log,
+      "OPENRSYNC_CLI_WIRE"       => wire,
+      "OPENRSYNC_CLI_WIRE_BYTES" => frame.bytesize.to_s,
+    }
+    previous = settings.keys.map { |key| {key, ENV[key]?} }
+    settings.each { |key, value| ENV[key] = value }
+    begin
+      yield wire, log
+    ensure
+      previous.each do |key, value|
+        value ? (ENV[key] = value) : ENV.delete(key)
+      end
       FileUtils.rm_rf(root)
     end
   end

@@ -18,7 +18,7 @@ module OpenRsyncCrystal
       \t[--backup-dir=dir]
       \t[--block-size=size, -B size]
       \t[--bwlimit=limit]
-      \t[--checksum, -c]
+      \t[--checksum, -c] [--checksum-choice=method, --cc method]
       \t[--compress, -z] [--compress-choice=method] [--compress-level=num]
       \t[--skip-compress=list]
       \t[--compare-dest=dir] [--copy-dest=dir] [--link-dest=dir]
@@ -59,10 +59,10 @@ module OpenRsyncCrystal
       \t[--protocol=version]
       \t[--quiet, -q] [--verbose, -v]
       \t[--relative, -R]
-      \t[--recursive, -r]
+      \t[--recursive, -r] [--inc-recursive]
       \t[--rsh=program, -e program]
       \t[--rsync-path=program]
-      \t[--safe-links] [--size-only] [--sparse, -S]
+      \t[--safe-links] [--secluded-args, -s] [--size-only] [--sparse, -S]
       \t[--stats] [--progress, -P]
       \t[--suffix=suffix] [--temp-dir=dir, -T dir]
       \t[--times, -t] [--update, -u] [--whole-file, -W]
@@ -70,7 +70,7 @@ module OpenRsyncCrystal
       \t[--no-times] [--no-perms] [--no-links] [--no-group] [--no-owner]
       \t[--no-devices] [--no-specials] [--no-recursive] [--no-relative]
       \t[--no-dirs] [--no-prune-empty-dirs] [--no-force] [--no-open-noatime]
-      \t[--no-whole-file] [--no-partial]
+      \t[--no-whole-file] [--no-partial] [--no-inc-recursive] [--no-secluded-args]
 
       Compression is `zstd`, `lz4` (when liblz4 is installed), `zlibx` or the
       legacy `zlib`, and needs `--protocol` 30 or higher, which `-z` raises the
@@ -88,9 +88,17 @@ module OpenRsyncCrystal
       doubled `-X` is rsync's copy-all mode. Both need protocol 30 and raise
       the default to it.
 
-      `--secluded-args`/`-s` and `--inc-recursive` are refused by name: both
-      change the connection itself, and the ssh transport does not carry either
-      yet.
+      `--checksum-choice` takes one of #{Command::CHECKSUM_CHOICES.join(", ")} (rsync's own
+      menu) and puts it on the peer's command line, so both ends skip the
+      protocol-30 name lists and use that digest.
+
+      `--secluded-args`/`-s` stops the remote command line right after the
+      switches and sends the rest of it — the value options, the full stop and
+      the paths — over the connection instead, so a name with a space or a
+      shell character arrives as it is. `--inc-recursive` asks for the file
+      list to arrive in chunks during the transfer; it needs `--protocol` 30 or
+      higher, which it raises the default to when no version was named, and its
+      `--no-` form asks for the single list every other run carries.
       TEXT
 
     def text : String
