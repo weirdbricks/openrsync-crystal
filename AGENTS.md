@@ -123,6 +123,15 @@ path and content only, because a real host may disagree about permissions.
   that named `--protocol=27` is refused even though rsync would let it run its
   own pruning locally. The alternative was a direction-dependent floor, and the
   direction is not known while argv is being read.
+- **A directory option that names the destination's own directory is settled
+  here.** `--partial-dir=.` is rsync's spelling of "beside the destination",
+  which is the plain `--partial`-flag; `--backup-dir=.` (or an empty value) is
+  the in-place `name<suffix>` scheme, which needs a `--suffix` because its
+  default is empty and the copy would land on the name it replaces. Both were
+  measured off stock rsync 3.5.0, which refuses the second pair with
+  "--suffix cannot be empty when --backup-dir is the same as the dest dir" and
+  exits 1. `--inplace` against a `--partial-dir` is refused here too, so the
+  caller gets exit 1 rather than the core's protocol status.
 - **`--ignore-missing-args` on a push is answered by the CLI.** A push's
   sources are this machine's paths, and the core's only way to name a missing
   one on the wire is an entry of mode 0 — which is `--delete-missing-args`'s

@@ -76,6 +76,25 @@ travels in the spelling it was given, which is rsync's own rule: only a value
 that differs from the default goes onto the peer's command line. Its grammar
 and its refusals are the core's `SizeArg`, which is rsync's.
 
+### Where a replaced or unfinished copy lives
+
+`--partial-dir=DIR` keeps the part of a file an interrupted transfer got through
+in `DIR` instead of at the destination's own name, and the next run looks there
+for a basis; naming one implies `--partial`. `--backup-dir=DIR` (and `-b`) keeps
+what a replaced or removed name was in `DIR`, and a relative `DIR` is resolved
+against the destination's own directory, which is where `dest/.backup/name`
+comes from. `--inplace` writes into the destination itself, so the name keeps the
+inode it had instead of being replaced by a rename.
+
+`--partial-dir=.` and `--backup-dir=.` (and an empty value) name the
+destination's own directory, which is not a directory at all but the scheme
+rsync already has: `--partial` for the first, an in-place `name<suffix>` for the
+second. The first is folded into the plain flag; the second needs a
+`--suffix`, because its default suffix is empty and the copy would land on the
+name it replaces — rsync refuses that pair (measured, exit 1), and so does this.
+An in-place write with a `--partial-dir` is refused by name as well, before
+anything is spawned.
+
 ### A source that is not there
 
 `--ignore-missing-args` makes a named source that does not exist silence rather

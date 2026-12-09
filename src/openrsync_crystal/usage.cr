@@ -54,7 +54,7 @@ module OpenRsyncCrystal
       \t[--one-file-system, -x]
       \t[--omit-dir-times, -O] [--omit-link-times, -J]
       \t[--owner, -o] [--perms, -p]
-      \t[--partial]
+      \t[--partial] [--partial-dir=dir] [--inplace]
       \t[--progress]
       \t[--protocol=version]
       \t[--quiet, -q] [--verbose, -v]

@@ -21,6 +21,7 @@ module OpenRsyncCrystal
       :bwlimit, :rsync_path, :backup_dir, :suffix, :contimeout, :compare_dest,
       :copy_dest, :link_dest, :protocol, :compress_choice, :compress_level,
       :skip_compress, :max_alloc, :out_format, :log_file, :log_file_format,
+      :partial_dir,
     }
 
     # The keys that are exactly one switch in the options record, so their name
@@ -36,7 +37,7 @@ module OpenRsyncCrystal
       :partial, :backup, :bit8, :from0, :omit_dir_times, :omit_link_times,
       :acls, :fake_super, :dirs, :prune_empty, :list_only,
       :fsync, :preallocate, :open_noatime,
-      :ignore_missing_args, :delete_missing_args,
+      :ignore_missing_args, :delete_missing_args, :inplace,
     }
 
     # Why `--secluded-args` cannot be carried yet. The option splits a run in
@@ -181,6 +182,7 @@ module OpenRsyncCrystal
       "include-from"        => {:include_from, true},
       "itemize-changes"     => {:itemize, true},
       "ipv4"                => {:ipv4, true},
+      "inplace"             => {:inplace, true},
       "ipv6"                => {:ipv6, true},
       "keep-dirlinks"       => {:keep_dirlinks, true},
       "link-dest"           => {:link_dest, true},
@@ -225,6 +227,7 @@ module OpenRsyncCrystal
       "out-format"          => {:out_format, true},
       "owner"               => {:preserve_uids, true},
       "partial"             => {:partial, true},
+      "partial-dir"         => {:partial_dir, true},
       "perms"               => {:preserve_perms, true},
       "preallocate"         => {:preallocate, true},
       "progress"            => {:progress, true},
@@ -315,6 +318,17 @@ module OpenRsyncCrystal
       },
       progress: ->(command : Command, on : Bool, _value : String?) {
         command.progress = on
+        nil
+      },
+      # `--partial-dir=.` is rsync's own spelling of "beside the destination",
+      # which is what a bare `--partial` already means: rsync writes the plain
+      # flag onto its peer's command line for it (measured), so the directory is
+      # folded away here rather than sent as a name that resolves to the
+      # destination's own directory.
+      partial_dir: ->(command : Command, _on : Bool, value : String?) {
+        directory = Command.directory("--partial-dir", value)
+        command.partial_dir = directory
+        command.flags[:partial] = true if directory.nil?
         nil
       },
       partial_progress: ->(command : Command, on : Bool, _value : String?) {
@@ -468,8 +482,15 @@ module OpenRsyncCrystal
         command.remote_program = value
         nil
       },
+      # `--backup-dir` is the *receiving* side's, and a value that resolves to
+      # the destination's own directory is rsync's in-place scheme rather than a
+      # directory at all: it moves the name beside itself instead of into a tree.
+      # `finish` is where the two spellings are settled, because the suffix that
+      # scheme defaults to is what decides whether the pair can mean anything.
       backup_dir: ->(command : Command, _on : Bool, value : String?) {
-        command.backup_dir = value
+        directory = Command.directory("--backup-dir", value)
+        command.backup_dir = directory
+        command.backup_dir_in_place = directory.nil?
         nil
       },
       suffix: ->(command : Command, _on : Bool, value : String?) {
@@ -558,6 +579,21 @@ module OpenRsyncCrystal
     property temp_dir : String? = nil
     property remote_program : String? = nil
     property backup_dir : String? = nil
+
+    # Whether `--backup-dir` named the destination's own directory (`.` or an
+    # empty word), which is rsync's in-place backup scheme rather than a
+    # directory. `finish` settles it with the suffix it defaults to.
+    property? backup_dir_in_place : Bool = false
+
+    # `--inplace`: write a received file into the destination itself. It
+    # contradicts `--partial-dir`, whose whole point is a copy built elsewhere;
+    # the core refuses the pair and so does the parser, before anything runs.
+    property? inplace : Bool = false
+
+    # `--partial-dir`: where a receiving side keeps the part of a file an
+    # interrupted transfer got through. Naming one implies `--partial`; a
+    # directory that is the destination's own is folded into the plain flag.
+    property partial_dir : String? = nil
     property backup_suffix : String? = nil
     property connect_timeout : Int32? = nil
 
@@ -717,6 +753,9 @@ module OpenRsyncCrystal
     # rules, which openrsync adds after the loop so they come after every other
     # rule.
     private def finish : Nil
+      settle_backup_dir
+      settle_inplace
+
       @options = Core::Options.new(
         rsync_path: @remote_program,
         ssh_prog: nil,
@@ -753,6 +792,8 @@ module OpenRsyncCrystal
         prune_empty: @flags[:prune_empty],
         list_only: @flags[:list_only],
         fsync: @flags[:fsync],
+        inplace: @flags[:inplace],
+        partial_dir: @partial_dir,
         ignore_missing_args: @flags[:ignore_missing_args],
         delete_missing_args: @flags[:delete_missing_args],
         preallocate: @flags[:preallocate],
@@ -815,6 +856,35 @@ module OpenRsyncCrystal
 
       @ssh = SshOptions.new(program: @rsh_program, extra_args: @rsh_words,
         connect_timeout: @connect_timeout)
+    end
+
+    # A `--backup-dir` that names the destination's own directory is rsync's
+    # in-place backup scheme, not a directory: a replaced name becomes
+    # `name<suffix>` beside itself. rsync settles it while parsing, and refuses
+    # the pair whose suffix is empty, because that copy would land on the name it
+    # replaces ("--suffix cannot be empty when --backup-dir is the same as the
+    # dest dir", measured, exit 1).
+    private def settle_backup_dir : Nil
+      return unless @backup_dir_in_place
+
+      suffix = @backup_suffix
+      if suffix.nil? || suffix.empty?
+        raise UsageError.new(
+          "--suffix cannot be empty when --backup-dir is the same as the dest dir")
+      end
+
+      @backup_dir = nil
+      @flags[:backup] = true
+    end
+
+    # `--inplace` writes into the destination itself, so a `--partial-dir` — a
+    # copy built elsewhere and kept when the transfer stops — contradicts it.
+    # rsync refuses the pair by name and exits 1, and the core refuses it too,
+    # but only once a peer is being talked to; the parser answers first.
+    private def settle_inplace : Nil
+      return if @partial_dir.nil? || !@flags[:inplace]
+
+      raise UsageError.new("--inplace cannot be used with --partial-dir")
     end
 
     # Whether this run carries metadata in a block that protocol 30's
@@ -921,6 +991,26 @@ module OpenRsyncCrystal
       raise UsageError.new("#{option}: #{text.inspect} is too large") if product >= Int64::MAX.to_f
 
       product.to_i64
+    end
+
+    # A directory option's value: the path, or nil when it names the
+    # destination's own directory (`.` or an empty word), plus the checks a path
+    # this side will spell on a peer's command line has to pass. A control byte
+    # would be read by the remote login shell as a separator rather than as part
+    # of a name.
+    def self.directory(option : String, value : String?) : String?
+      text = value.to_s
+      text.to_slice.each_with_index do |byte, index|
+        next unless byte < 0x20 || byte == 0x7f
+
+        code = byte.to_s(16).rjust(2, '0')
+        raise UsageError.new(
+          "#{option} holds a control byte (0x#{code}) at offset #{index}: #{text.inspect}")
+      end
+
+      return if text.empty? || text == "."
+
+      text
     end
 
     # An `--out-format` or `--log-file-format` format. The core's `LogFile`
