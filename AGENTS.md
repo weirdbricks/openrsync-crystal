@@ -102,6 +102,14 @@ path and content only, because a real host may disagree about permissions.
   that named `--protocol=27` is refused even though rsync would let it run its
   own pruning locally. The alternative was a direction-dependent floor, and the
   direction is not known while argv is being read.
+- **`--ignore-missing-args` on a push is answered by the CLI.** A push's
+  sources are this machine's paths, and the core's only way to name a missing
+  one on the wire is an entry of mode 0 — which is `--delete-missing-args`'s
+  deletion request, refused by a stock receiver that was not told to expect it.
+  So the name is dropped from the operand list before the list is built (with
+  the core's own rule: `lstat`, so a dangling link stays), and a command line
+  whose every source is missing spawns nothing and exits 0, as rsync does. A
+  pull's sources are the peer's and are left to it.
 - **A `--files-from` list this side opens is read by the CLI.** The core takes
   the parsed names; which file they came from is argv's business. A list on the
   *far end* (`:FILE`, `HOST:FILE`) is the opposite: the peer opens it, so the

@@ -36,6 +36,7 @@ module OpenRsyncCrystal
       :partial, :backup, :bit8, :from0, :omit_dir_times, :omit_link_times,
       :acls, :fake_super, :dirs, :prune_empty, :list_only,
       :fsync, :preallocate, :open_noatime,
+      :ignore_missing_args, :delete_missing_args,
     }
 
     # rsync switches this port declines on purpose, with the reason. Each is a
@@ -146,8 +147,10 @@ module OpenRsyncCrystal
       "group"               => {:preserve_gids, true},
       "hard-links"          => {:hard_links, true},
       "help"                => {:help, true},
+      "delete-missing-args" => {:delete_missing_args, true},
       "ignore-errors"       => {:ignore_errors, true},
       "ignore-existing"     => {:ignore_existing, true},
+      "ignore-missing-args" => {:ignore_missing_args, true},
       "ignore-non-existing" => {:ignore_non_existing, true},
       "ignore-times"        => {:ignore_times, true},
       "include"             => {:include, true},
@@ -710,6 +713,8 @@ module OpenRsyncCrystal
         prune_empty: @flags[:prune_empty],
         list_only: @flags[:list_only],
         fsync: @flags[:fsync],
+        ignore_missing_args: @flags[:ignore_missing_args],
+        delete_missing_args: @flags[:delete_missing_args],
         preallocate: @flags[:preallocate],
         open_noatime: @flags[:open_noatime],
         max_alloc: @max_alloc,

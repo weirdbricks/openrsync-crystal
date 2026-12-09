@@ -41,6 +41,7 @@ module OpenRsyncCrystal
       \t[--group, -g]
       \t[--hard-links, -H]
       \t[--ignore-errors] [--ignore-existing] [--ignore-non-existing]
+      \t[--ignore-missing-args] [--delete-missing-args]
       \t[--ignore-times, -I]
       \t[--ipv4, -4] [--ipv6, -6]
       \t[--itemize-changes, -i]

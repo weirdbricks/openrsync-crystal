@@ -24,13 +24,20 @@ module OpenRsyncCrystal
       mode, host = mode_and_host(source_ends, sink_end, remote)
       check_reports(mode)
       check_name_list(host)
-      names = names_for(sources)
+      source_ends = without_missing_args(mode, source_ends)
+      names = names_for(source_ends.map(&.path))
 
       started = Time.instant
       status =
-        case mode
-        when :sender then push(host, sink_end.path, source_ends, names)
-        else              pull(host, source_ends.map(&.path), sink_end.path, names)
+        if source_ends.empty?
+          # Every named source was missing and `--ignore-missing-args` asked for
+          # that to be silence: rsync spawns nothing, moves nothing and exits 0
+          # (measured), which is the whole point of the option.
+          0
+        elsif mode == :sender
+          push(host, sink_end.path, source_ends, names)
+        else
+          pull(host, source_ends.map(&.path), sink_end.path, names)
         end
       report(started)
       status
@@ -105,6 +112,29 @@ module OpenRsyncCrystal
       raise UsageError.new(
         "--log-file is written by the receiving side, and a remote receiver's " \
         "log cannot be written here yet")
+    end
+
+    # `--ignore-missing-args` on a push is answered here rather than by the
+    # core, because a push's sources are this machine's paths and the name has
+    # to be gone before the list is built.
+    #
+    # The core's own form of "this name is missing" is an entry of mode 0, which
+    # is `--delete-missing-args`'s deletion request: a stock receiver refuses one
+    # it was not told to expect ("invalid file mode 00"), and rsync's plain
+    # `--ignore-missing-args` never sends the name at all — measured, a push
+    # whose every source is missing connects to nothing, moves nothing and exits
+    # 0. So the name is dropped from the command line here, with the same rule
+    # the core uses (`lstat`, so a dangling link is a name the transfer carries).
+    #
+    # A pull's sources are the peer's paths, so nothing is decided here: the peer
+    # is told `--ignore-missing-args` and drops the name itself.
+    private def without_missing_args(mode : Symbol,
+                                     sources : Array(Endpoint)) : Array(Endpoint)
+      return sources unless mode == :sender
+      return sources unless @command.options.missing_args_ignored?
+      return sources if @command.options.delete_missing_args
+
+      sources.select { |source| File.info?(source.path, follow_symlinks: false) }
     end
 
     # `--files-from` names are relative to one source directory, so the option

@@ -76,6 +76,23 @@ travels in the spelling it was given, which is rsync's own rule: only a value
 that differs from the default goes onto the peer's command line. Its grammar
 and its refusals are the core's `SizeArg`, which is rsync's.
 
+### A source that is not there
+
+`--ignore-missing-args` makes a named source that does not exist silence rather
+than an error, and `--delete-missing-args` takes it a step further: the missing
+name becomes a deletion request at the destination. Both were measured against
+stock rsync 3.5.0: without a switch the transfer is partial (exit 23) and
+everything else moves; with the first the name is dropped and the run succeeds;
+with the second the sink's own copy of the name is removed; and a command line
+whose every source is missing moves nothing, spawns nothing and exits 0.
+
+A push's sources are this machine's paths, so the CLI answers the first switch
+itself: the name is gone before the list is built, because the only way the core
+can say "this name is missing" on the wire is mode 0, which is the *deletion*
+request a stock receiver refuses unless it was told `--delete-missing-args`. A
+pull's sources belong to the peer, so the switch is passed to it and it drops the
+name itself.
+
 ### Reports and logging
 
 `--out-format=FORMAT` shapes the line a receiving side prints for each item, and
