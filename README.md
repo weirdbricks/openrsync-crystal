@@ -12,10 +12,10 @@ grammar, the direction, and the exit status.
 
 It is **not** an official openrsync project, and it is **not** a complete
 `rsync`: it speaks protocols 27 to 33, remote-shell mode only, and the default
-is the oldest of that range. Individual switches have their own floor — `-z` and
-the attribute switches need 30, `--prune-empty-dirs` needs 29 — and each raises
-the announcement to it unless a lower `--protocol` was named, which is refused
-instead.
+is the oldest of that range. Individual switches have their own floor — `-z`,
+the attribute switches and `--inc-recursive` need 30, `--prune-empty-dirs` needs
+29 — and each raises the announcement to it unless a lower `--protocol` was
+named, which is refused instead.
 
 ## Status
 
@@ -45,6 +45,56 @@ version. A number outside that range is refused before anything is spawned,
 because nothing here knows those layouts. rsync's own `--protocol` accepts
 anything down to 20; this port is narrower because it is a client of exactly
 those versions.
+
+### The connection itself
+
+Three switches decide what the connection looks like rather than what moves over
+it.
+
+`-s`/`--secluded-args` (rsync's `--protect-args`) stops the remote command line
+where rsync stops it: the peer is told the switches and `-s`, and everything
+that would have followed — the value options, the full stop and the paths —
+travels over the connection instead, as NUL-terminated words written before the
+version banner. No login shell ever sees those words, so nothing is quoted and a
+path holding a space arrives as one word. Measured against stock rsync 3.5.0: a
+push hands its peer `rsync --server -slogDtpre.iLsfxCIvu` and then writes
+`rsync\0.\0<dest>\0\0` on the connection, and this port writes the same list
+(its letter is a word of its own — `rsync --server … -t -s` — which a stock
+server reads the same way). The words are the core's
+`ServerArgs.protected_arguments`; the transport writes them. One without the
+other leaves a peer waiting for arguments that never arrive, which is why the
+flag goes to the transport rather than being kept here.
+
+`--inc-recursive` asks for the file list to arrive in chunks during the transfer
+(rsync's `i` capability). The letter travels in the protocol-30 capability
+string, so the switch raises the default announcement to 30 and a caller that
+named a lower `--protocol` is refused by name before anything is spawned. (Stock
+rsync 3.5.0 drops the letter silently below 30 — measured: the same command line
+runs, exits 0 and writes no `i` — which leaves the caller with a transfer that
+is not the one they asked for.) What a run really asks for is the core's own
+`ServerArgs.asks_for_inc_recurse?`, which disarms the letter for a delete timing
+that cannot take a list arriving mid-transfer (`--delete-before`,
+`--delete-after` and a bare `--delete`), for `--prune-empty-dirs`,
+`--delay-updates` and `--append-verify` (each needs the whole list in hand), for
+`--list-only`, and for a run with no `-r` to walk. The peer's command line and
+the session that reads or writes the chunks are both built from that one answer,
+which is what keeps one side from reading a chunked stream as a single list. The
+CLI never re-derives it. `--no-inc-recursive` asks for the single list every
+other run here carries.
+
+`--checksum-choice=NAME` (rsync's `--cc=NAME`) names one strong digest for both
+ends: `xxh128`, `xxh3`, `xxh64`, `md5` or `md4`, which is rsync's own menu.
+`xxhash` is rsync's alias for `xxh64`, and `auto` means "let the name lists
+pick", which is the state a run with no name is already in — rsync writes
+nothing on the peer's command line for it. A name outside that menu is refused
+by name, and so is rsync's two-digest form (`--cc=xxh64,md5`, which names the
+transfer digest and the `--checksum` digest apart), because this port has one
+digest for both. A named digest travels on the peer's command line — stock rsync
+writes `--checksum-choice=xxh64` there, this port writes `--checksum-choice
+xxh64`, and a stock server reads both (measured) — so neither end writes a name
+list, and the digest is honoured at every protocol this port speaks: stock rsync
+3.5.0 uses a named digest at 27 as well (measured), where an eight-byte `xxh64`
+that the peer did not agree on would have desynchronised the list.
 
 ### List shape
 
@@ -143,25 +193,23 @@ peer is never told about a report this side could not have shown.
   through the way rsync passes them; a level with no `-z` turns compression on
   by itself, as rsync's does.
 - **`-i` on a push** is refused: itemizing is the receiving side's report, and
-  a remote receiver has no channel back at protocol 27. `--out-format` and
-  `--log-file` are refused there too, for the same reason.
+  this side has no way to print a remote receiver's one. `--out-format` and
+  `--log-file` are refused there too, for the same reason. Re-checked since the
+  wire grew its peer-message buffer: a stock receiver's `MSG_INFO` frames are
+  now kept (`Wire#peer_messages`, bounded and truncated), but no role reads
+  them, so `-i` on a push would still print nothing. Turning those frames back
+  into the lines they were is a feature of its own.
 - **`--address` and `--port`** are not implemented; they are unknown options
   rather than silently ignored ones. ACLs, xattrs, `--out-format` and the log
   file are carried, and described under "Attributes and logging" below.
-- **`--secluded-args`/`-s` and `--inc-recursive`** are refused by name. Both
-  change the connection rather than the transfer: `-s` stops the remote command
-  line and moves the rest of it onto the wire, and incremental recursion carries
-  the file list in chunks during the transfer. Both are decided inside the ssh
-  shard's transport, which does not hand either through yet, so a peer told `-s`
-  would wait for a word list nobody sends, and one asked for a chunked list
-  would send a format this side could not read. Their `--no-` forms name the
-  state every run here is in, so they are accepted and change nothing.
+- **`--use-qsort`** is refused by name: rsync 3.5.0 removed the switch (it
+  answers "unknown option" and exits 1), and the order of a list is the
+  protocol's here whatever a caller asks.
 - **`--iconv`** is refused by name rather than as an unknown option: filename
-  conversion is the arrival-order index space, the same structural change
-  incremental recursion would need, and it buys nothing on its own. No charset
-  is ever put on the peer's command line, so a stock server's
-  `CF_SYMLINK_ICONV` flag only ever stays inert. Convert the names on either
-  end instead.
+  conversion renumbers the arrival-order index space, which this port does not
+  carry, and it buys nothing on its own. No charset is ever put on the peer's
+  command line, so a stock server's `CF_SYMLINK_ICONV` flag only ever stays
+  inert. Convert the names on either end instead.
 - **Human-readable sizes** (`-h` in rsync) do not exist here: `-h` prints the
   usage, as openrsync's does.
 - **Long-option abbreviations** (`--del` for `--delete`) only work where they

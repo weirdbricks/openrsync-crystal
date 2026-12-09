@@ -21,7 +21,7 @@ module OpenRsyncCrystal
       :bwlimit, :rsync_path, :backup_dir, :suffix, :contimeout, :compare_dest,
       :copy_dest, :link_dest, :protocol, :compress_choice, :compress_level,
       :skip_compress, :max_alloc, :out_format, :log_file, :log_file_format,
-      :partial_dir,
+      :partial_dir, :checksum_choice,
     }
 
     # The keys that are exactly one switch in the options record, so their name
@@ -40,26 +40,6 @@ module OpenRsyncCrystal
       :ignore_missing_args, :delete_missing_args, :inplace,
     }
 
-    # Why `--secluded-args` cannot be carried yet. The option splits a run in
-    # two: the peer is told `-s` and then reads the rest of the command line off
-    # the connection, as NUL-terminated words written before the version
-    # banner. The core builds those words (`ServerArgs.protected_arguments`) and
-    # writes them (`Handshake.client(arguments:)`), but the ssh transport that
-    # opens the connection is the ssh shard's, and the version of it this shard
-    # depends on passes neither through — so a peer told `-s` would wait for a
-    # list nobody sends. Named here rather than silently dropped.
-    SECLUDED_ARGS_REASON = "the ssh transport cannot send the word list the option " \
-                           "promises yet, so a peer told -s would wait for arguments " \
-                           "that never arrive"
-
-    # Why `--inc-recursive` cannot be carried yet, for the same reason: the
-    # chunked list is asked for by a letter in the capability string and honoured
-    # by a session built with `inc_recurse_requested`, and both live in the ssh
-    # shard's transport. `--no-inc-recursive` names the state this port is always
-    # in, so that spelling is accepted and does nothing.
-    INC_RECURSIVE_REASON = "the ssh transport cannot ask for a chunked file list " \
-                           "yet; every transfer here carries one list"
-
     # rsync switches this port declines on purpose, with the reason. Each is a
     # real rsync option, so "unknown option" would be the wrong answer: the
     # port has decided not to have it, and a caller is owed that decision
@@ -67,9 +47,6 @@ module OpenRsyncCrystal
     DECLINED = {
       "iconv" => "this port declines it deliberately and the peer's own charset " \
                  "is never sent; convert the names on either end instead",
-      "inc-recursive" => INC_RECURSIVE_REASON,
-      "protect-args"  => SECLUDED_ARGS_REASON,
-      "secluded-args" => SECLUDED_ARGS_REASON,
       # Measured: rsync 3.5.0 removed the switch — `rsync --use-qsort` answers
       # "unknown option" and exits 1 — and the list's order is the protocol's
       # rather than the sort implementation's in any case, so there is nothing
@@ -139,7 +116,9 @@ module OpenRsyncCrystal
       "backup-dir"          => {:backup_dir, true},
       "block-size"          => {:block_size, true},
       "bwlimit"             => {:bwlimit, true},
+      "cc"                  => {:checksum_choice, true},
       "checksum"            => {:checksum, true},
+      "checksum-choice"     => {:checksum_choice, true},
       "compare-dest"        => {:compare_dest, true},
       "compress"            => {:compress, true},
       "compress-choice"     => {:compress_choice, true},
@@ -183,6 +162,7 @@ module OpenRsyncCrystal
       "itemize-changes"     => {:itemize, true},
       "ipv4"                => {:ipv4, true},
       "inplace"             => {:inplace, true},
+      "inc-recursive"       => {:inc_recursive, true},
       "ipv6"                => {:ipv6, true},
       "keep-dirlinks"       => {:keep_dirlinks, true},
       "link-dest"           => {:link_dest, true},
@@ -231,6 +211,7 @@ module OpenRsyncCrystal
       "perms"               => {:preserve_perms, true},
       "preallocate"         => {:preallocate, true},
       "progress"            => {:progress, true},
+      "protect-args"        => {:secluded_args, true},
       "prune-empty-dirs"    => {:prune_empty, true},
       "protocol"            => {:protocol, true},
       "quiet"               => {:quiet, true},
@@ -239,6 +220,7 @@ module OpenRsyncCrystal
       "rsh"                 => {:rsh, true},
       "rsync-path"          => {:rsync_path, true},
       "safe-links"          => {:safe_links, true},
+      "secluded-args"       => {:secluded_args, true},
       "size-only"           => {:size_only, true},
       "skip-compress"       => {:skip_compress, true},
       "sparse"              => {:sparse, true},
@@ -399,18 +381,30 @@ module OpenRsyncCrystal
         nil
       },
       rsh: ->(command : Command, _on : Bool, value : String?) { command.rsh(value); nil },
-      # The positive spellings are answered by `DECLINED` before the table is
-      # consulted; these two arms are what the `--no-` forms land on, and a
-      # negation of something this port never turns on is the state it is always
-      # in, so only the positive spelling is refused.
-      secluded_args: ->(_command : Command, on : Bool, _value : String?) {
-        raise UsageError.new("-s is refused: #{SECLUDED_ARGS_REASON}") if on
-
+      # `--secluded-args` is one of the few switches whose whole effect is on the
+      # connection, so all three spellings (`-s`, `--secluded-args`,
+      # `--protect-args`) land on one flag and `--no-secluded-args` clears it. The
+      # flag is handed to the ssh shard's transport, which writes the word list
+      # the command line gave up (`Command.protected_arguments`,
+      # `Handshake.client(arguments:)`); a run that asked for it without the
+      # transport half would leave its peer waiting for arguments that never
+      # arrive, which is why the two are passed together (`Transfer`).
+      secluded_args: ->(command : Command, on : Bool, _value : String?) {
+        command.protect_args = on
         nil
       },
-      inc_recursive: ->(_command : Command, on : Bool, _value : String?) {
-        raise UsageError.new("--inc-recursive is refused: #{INC_RECURSIVE_REASON}") if on
-
+      # `--inc-recursive` is a request, not a decision: what a run really asks
+      # for is the core's own answer to whether its options can carry a chunked
+      # list (`ServerArgs.asks_for_inc_recurse?`), taken once in `finish` and
+      # handed to the transport so the letter and the session agree.
+      inc_recursive: ->(command : Command, on : Bool, _value : String?) {
+        command.inc_recurse_requested = on
+        nil
+      },
+      # `--checksum-choice` names one digest for both ends, which is why it
+      # travels on the peer's command line and neither side sends a name list.
+      checksum_choice: ->(command : Command, _on : Bool, value : String?) {
+        command.checksum_choice = Command.checksum(value)
         nil
       },
       filter: ->(command : Command, _on : Bool, value : String?) {
@@ -618,6 +612,31 @@ module OpenRsyncCrystal
     # `--skip-compress`, the suffix list rsync gives the sending side.
     property skip_compress : String? = nil
 
+    # `--secluded-args`/`-s`/`--protect-args`: stop the remote command line where
+    # rsync stops it and send the rest of it over the connection instead. The
+    # words themselves are the core's (`Command.protected_arguments`), written by
+    # the ssh transport; the flag is all argv has to carry, and `Transfer` hands
+    # it to the transport so the letter and the list cannot come apart.
+    property? protect_args : Bool = false
+
+    # Whether the caller *asked* for a chunked file list with `--inc-recursive`.
+    # What the run then really does is `inc_recurse?`, which is the core's own
+    # answer to whether these options can carry one.
+    property? inc_recurse_requested : Bool = false
+
+    # What this run really asks for, settled once in `finish` from the core's
+    # `ServerArgs.asks_for_inc_recurse?` (through the ssh shard's
+    # `Command.asks_inc_recurse?`, which is the same predicate plus the
+    # below-protocol-30 refusal). Both halves of the decision -- the letter on
+    # the peer's command line and the session that reads or writes the chunks --
+    # are built from this one answer, so a session can never be built to read
+    # chunks the peer was never asked to write.
+    getter? inc_recurse : Bool = false
+
+    # The digest `--checksum-choice`/`--cc` named, if any. `nil` means the two
+    # ends trade name lists; a name means both skip them and use it.
+    property checksum_choice : Core::Checksum::Algorithm? = nil
+
     # `--out-format`, the shape of the line a receiving side prints per item,
     # and `--log-file`/`--log-file-format`, the file it writes those lines to
     # instead. Both formats are read at parse time; see `Command.format`.
@@ -781,6 +800,7 @@ module OpenRsyncCrystal
         compress: compression?,
         compress_choice: @compress_choice,
         compress_level: @compress_level,
+        checksum_choice: @checksum_choice,
         skip_compress: @skip_compress,
         copy_dirlinks: @flags[:copy_dirlinks],
         copy_links: @flags[:copy_links],
@@ -853,6 +873,7 @@ module OpenRsyncCrystal
       end
 
       settle_protocol
+      settle_inc_recurse
 
       @ssh = SshOptions.new(program: @rsh_program, extra_args: @rsh_words,
         connect_timeout: @connect_timeout)
@@ -916,6 +937,17 @@ module OpenRsyncCrystal
         settle_floor(29, "cannot prune empty directories",
           "--prune-empty-dirs needs a peer at protocol 29 or higher")
       end
+      # A chunked file list is asked for by the `i` letter of the protocol-30
+      # capability string, so there is no version below 30 that could carry the
+      # request or the chunks. Below 30 the floor is raised the same way `-z`'s
+      # is; a caller that named a lower `--protocol` is answered by name here,
+      # before anything is spawned. (Stock rsync 3.5.0 instead drops the letter
+      # silently there — measured — which leaves the caller with a transfer that
+      # is not the one they asked for.)
+      if @inc_recurse_requested
+        settle_floor(30, "cannot carry a chunked file list",
+          "--inc-recursive needs a peer at protocol 30 or higher")
+      end
       return unless attributes?
 
       settle_floor(30, "cannot carry #{attribute_switches}",
@@ -932,6 +964,25 @@ module OpenRsyncCrystal
       return if @protocol >= floor
 
       raise UsageError.new("--protocol=#{@protocol} #{effect}: #{reason}")
+    end
+
+    # Whether this run really asks the peer for a chunked file list, which is
+    # the one decision the peer's command line and the session must agree on.
+    #
+    # The answer is the core's (`ServerArgs.asks_for_inc_recurse?`, which ports
+    # rsync's `set_allow_inc_recurse()`), asked through the ssh shard's
+    # `Command.asks_inc_recurse?` because that is the same predicate plus the one
+    # refusal the transport makes: a request at a protocol that cannot carry the
+    # `i` letter. Nothing here re-derives it — a CLI opinion of its own would be
+    # a second answer to a question the session and the peer both read.
+    private def settle_inc_recurse : Nil
+      return unless @inc_recurse_requested
+
+      @inc_recurse = OpenRsyncCrystalSsh::Command.asks_inc_recurse?(@options, @protocol)
+    rescue ex : ArgumentError
+      # The transport's refusal is the caller's command line, so it arrives as
+      # one instead of escaping as an unhandled argument error.
+      raise UsageError.new(ex.message.to_s)
     end
 
     # The attribute switches this run asks for, as a diagnostic names them.
@@ -1103,6 +1154,45 @@ module OpenRsyncCrystal
           "--compress-choice: #{value.to_s.inspect} is not a method rsync knows " \
           "(zstd, lz4, zlibx, zlib, none)")
       end
+    end
+
+    # The digests `--checksum-choice` takes, which is rsync's own menu in rsync's
+    # own order (`Session::CHECKSUM_MENU`): the two ends settle on the first name
+    # the peer also offers, so the order is the protocol and the names are the
+    # ones this port can compute.
+    CHECKSUM_CHOICES = %w[xxh128 xxh3 xxh64 md5 md4]
+
+    # The digest `--checksum-choice=NAME` (or `--cc=NAME`) names.
+    #
+    # A name this port has no digest for is refused here rather than replaced by
+    # the protocol default: the peer would then verify bytes against a digest
+    # this side never computed. The names are rsync's menu, read through the
+    # core's own parser so the two sides of a transfer cannot disagree about a
+    # spelling; `xxhash` is rsync's alias for `xxh64` and the core knows it too.
+    #
+    # `auto` is rsync's spelling of "let the name lists pick", which is the state
+    # a run with no name is already in — rsync writes nothing for it on the
+    # peer's command line (measured), and neither does this.
+    #
+    # The comma form (`--cc=xxh64,md5`) names the transfer digest and the
+    # `--checksum` digest apart. This port has one digest for both, so the pair is
+    # refused by name instead of being half-honoured.
+    def self.checksum(value : String?) : Core::Checksum::Algorithm?
+      text = value.to_s
+      if algorithm = Core::Checksum::Algorithm.parse(text)
+        return algorithm
+      end
+      return if text.downcase == "auto"
+
+      if text.includes?(',')
+        raise UsageError.new(
+          "--checksum-choice: #{text.inspect} names two digests, and this port has " \
+          "one for both a transfer and --checksum")
+      end
+
+      raise UsageError.new(
+        "--checksum-choice: #{text.inspect} is not a digest this port has " \
+        "(#{CHECKSUM_CHOICES.join(", ")})")
     end
 
     # `--compress-level=N`. Every 32-bit number is accepted, the way rsync's
