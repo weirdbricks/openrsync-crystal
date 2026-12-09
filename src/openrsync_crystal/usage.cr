@@ -33,6 +33,7 @@ module OpenRsyncCrystal
       \t[--dirs, -d] [--prune-empty-dirs, -m] [--list-only]
       \t[--dry-run, -n]
       \t[--exclude=pattern] [--exclude-from=file]
+      \t[--fsync] [--preallocate] [--open-noatime]
       \t[--filter=rule, -f rule] [--include=pattern] [--include-from=file]
       \t[--files-from=file]
       \t[--force]
@@ -45,7 +46,7 @@ module OpenRsyncCrystal
       \t[--itemize-changes, -i]
       \t[--keep-dirlinks, -K]
       \t[--links, -l]
-      \t[--max-delete=count] [--max-size=size] [--min-size=size]
+      \t[--max-alloc=size] [--max-delete=count] [--max-size=size] [--min-size=size]
       \t[--no-implied-dirs] [--numeric-ids]
       \t[--one-file-system, -x]
       \t[--omit-dir-times, -O] [--omit-link-times, -J]
@@ -65,7 +66,7 @@ module OpenRsyncCrystal
       \t[--help, -h] [--version, -V]
       \t[--no-times] [--no-perms] [--no-links] [--no-group] [--no-owner]
       \t[--no-devices] [--no-specials] [--no-recursive] [--no-relative]
-      \t[--no-dirs] [--no-prune-empty-dirs] [--no-force]
+      \t[--no-dirs] [--no-prune-empty-dirs] [--no-force] [--no-open-noatime]
       \t[--no-whole-file] [--no-partial]
 
       Compression is `zstd`, `lz4` (when liblz4 is installed), `zlibx` or the

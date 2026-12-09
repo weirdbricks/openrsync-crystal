@@ -63,6 +63,19 @@ name. `--use-qsort` is refused by name too: rsync 3.5.0 removed it (it answers
 "unknown option" and exits 1), and the order of a list is the protocol's here
 whatever a caller asks.
 
+### How a received file is written
+
+`--fsync` flushes every written file to the disk before it is renamed into
+place, `--preallocate` reserves the destination's eventual length before the
+bytes arrive, and `--open-noatime` opens files without moving their access
+time. The first two belong to the side that writes a file, so a push asks its
+peer for them and a pull asks for neither; the third travels both ways, because
+a sender opens its sources too. `--max-alloc=SIZE` caps one allocation made
+from a length the peer named (default one gibibyte, `0` for no limit) and
+travels in the spelling it was given, which is rsync's own rule: only a value
+that differs from the default goes onto the peer's command line. Its grammar
+and its refusals are the core's `SizeArg`, which is rsync's.
+
 ### What it does not do
 
 - **rsync daemon mode** (`rsync://`, `host::module`) is refused by name.

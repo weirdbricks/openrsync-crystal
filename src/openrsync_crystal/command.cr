@@ -20,7 +20,7 @@ module OpenRsyncCrystal
       :files_from, :block_size, :temp_dir, :max_delete, :max_size, :min_size,
       :bwlimit, :rsync_path, :backup_dir, :suffix, :contimeout, :compare_dest,
       :copy_dest, :link_dest, :protocol, :compress_choice, :compress_level,
-      :skip_compress,
+      :skip_compress, :max_alloc,
     }
 
     # The keys that are exactly one switch in the options record, so their name
@@ -35,6 +35,7 @@ module OpenRsyncCrystal
       :ignore_non_existing, :ignore_errors, :force_delete, :del_excl,
       :partial, :backup, :bit8, :from0, :omit_dir_times, :omit_link_times,
       :acls, :fake_super, :dirs, :prune_empty, :list_only,
+      :fsync, :preallocate, :open_noatime,
     }
 
     # rsync switches this port declines on purpose, with the reason. Each is a
@@ -141,6 +142,7 @@ module OpenRsyncCrystal
       "filter"              => {:filter, true},
       "force"               => {:force_delete, true},
       "from0"               => {:from0, true},
+      "fsync"               => {:fsync, true},
       "group"               => {:preserve_gids, true},
       "hard-links"          => {:hard_links, true},
       "help"                => {:help, true},
@@ -157,6 +159,7 @@ module OpenRsyncCrystal
       "link-dest"           => {:link_dest, true},
       "links"               => {:preserve_links, true},
       "list-only"           => {:list_only, true},
+      "max-alloc"           => {:max_alloc, true},
       "max-delete"          => {:max_delete, true},
       "max-size"            => {:max_size, true},
       "min-size"            => {:min_size, true},
@@ -173,6 +176,7 @@ module OpenRsyncCrystal
       "no-links"            => {:preserve_links, false},
       "no-omit-dir-times"   => {:omit_dir_times, false},
       "no-omit-link-times"  => {:omit_link_times, false},
+      "no-open-noatime"     => {:open_noatime, false},
       "no-owner"            => {:preserve_uids, false},
       "no-partial"          => {:partial, false},
       "no-prune-empty-dirs" => {:prune_empty, false},
@@ -186,9 +190,11 @@ module OpenRsyncCrystal
       "no-xattrs"           => {:xattrs, false},
       "numeric-ids"         => {:numeric_ids, true},
       "one-file-system"     => {:one_file_system, true},
+      "open-noatime"        => {:open_noatime, true},
       "owner"               => {:preserve_uids, true},
       "partial"             => {:partial, true},
       "perms"               => {:preserve_perms, true},
+      "preallocate"         => {:preallocate, true},
       "progress"            => {:progress, true},
       "prune-empty-dirs"    => {:prune_empty, true},
       "protocol"            => {:protocol, true},
@@ -371,6 +377,16 @@ module OpenRsyncCrystal
         command.min_size = Command.size("--min-size", value)
         nil
       },
+      # `--max-alloc` is rsync's ceiling on one allocation made from a length a
+      # peer named. The spelling the caller used is kept beside the resolved
+      # number, because rsync forwards the spelling to the peer and only when
+      # the two ends would otherwise disagree; the core's `SizeArg` is what
+      # reads it, so the grammar and the refusals are the same on both sides.
+      max_alloc: ->(command : Command, _on : Bool, value : String?) {
+        command.max_alloc_arg = value
+        command.max_alloc = Command.allocation(value)
+        nil
+      },
       max_delete: ->(command : Command, _on : Bool, value : String?) {
         command.max_delete = Command.count("--max-delete", value)
         nil
@@ -457,6 +473,12 @@ module OpenRsyncCrystal
     property max_size : Int64 = -1_i64
     property min_size : Int64 = -1_i64
     property max_delete : Int64 = 0_i64
+
+    # `--max-alloc`'s resolved ceiling, in bytes, with 0 for rsync's "no limit",
+    # and the spelling the caller used for it. The peer's command line carries
+    # the spelling, so both ends read the same grammar.
+    property max_alloc : Int64 = Core::Session::DEFAULT_MAX_ALLOC
+    property max_alloc_arg : String? = nil
     property temp_dir : String? = nil
     property remote_program : String? = nil
     property backup_dir : String? = nil
@@ -648,6 +670,11 @@ module OpenRsyncCrystal
         dirs: @flags[:dirs],
         prune_empty: @flags[:prune_empty],
         list_only: @flags[:list_only],
+        fsync: @flags[:fsync],
+        preallocate: @flags[:preallocate],
+        open_noatime: @flags[:open_noatime],
+        max_alloc: @max_alloc,
+        max_alloc_arg: @max_alloc_arg,
         force_delete: @flags[:force_delete],
         from0: @flags[:from0],
         files_from: !@files_from_path.nil?,
@@ -802,6 +829,16 @@ module OpenRsyncCrystal
       raise UsageError.new("#{option}: #{text.inspect} is too large") if product >= Int64::MAX.to_f
 
       product.to_i64
+    end
+
+    # `--max-alloc`: rsync's own grammar and its own refusals, read through the
+    # core's `SizeArg` so the two sides of a transfer cannot disagree about what
+    # a value means. Its refusals are the caller's command line, so they surface
+    # as one.
+    def self.allocation(value : String?) : Int64
+      Core::SizeArg.parse_max_alloc(value.to_s)
+    rescue ex : Core::Error
+      raise UsageError.new(ex.message.to_s)
     end
 
     # A plain count, `--max-delete` and `--contimeout` being counts of things
