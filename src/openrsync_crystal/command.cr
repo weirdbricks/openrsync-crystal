@@ -39,6 +39,26 @@ module OpenRsyncCrystal
       :ignore_missing_args, :delete_missing_args,
     }
 
+    # Why `--secluded-args` cannot be carried yet. The option splits a run in
+    # two: the peer is told `-s` and then reads the rest of the command line off
+    # the connection, as NUL-terminated words written before the version
+    # banner. The core builds those words (`ServerArgs.protected_arguments`) and
+    # writes them (`Handshake.client(arguments:)`), but the ssh transport that
+    # opens the connection is the ssh shard's, and the version of it this shard
+    # depends on passes neither through — so a peer told `-s` would wait for a
+    # list nobody sends. Named here rather than silently dropped.
+    SECLUDED_ARGS_REASON = "the ssh transport cannot send the word list the option " \
+                           "promises yet, so a peer told -s would wait for arguments " \
+                           "that never arrive"
+
+    # Why `--inc-recursive` cannot be carried yet, for the same reason: the
+    # chunked list is asked for by a letter in the capability string and honoured
+    # by a session built with `inc_recurse_requested`, and both live in the ssh
+    # shard's transport. `--no-inc-recursive` names the state this port is always
+    # in, so that spelling is accepted and does nothing.
+    INC_RECURSIVE_REASON = "the ssh transport cannot ask for a chunked file list " \
+                           "yet; every transfer here carries one list"
+
     # rsync switches this port declines on purpose, with the reason. Each is a
     # real rsync option, so "unknown option" would be the wrong answer: the
     # port has decided not to have it, and a caller is owed that decision
@@ -46,6 +66,9 @@ module OpenRsyncCrystal
     DECLINED = {
       "iconv" => "this port declines it deliberately and the peer's own charset " \
                  "is never sent; convert the names on either end instead",
+      "inc-recursive" => INC_RECURSIVE_REASON,
+      "protect-args"  => SECLUDED_ARGS_REASON,
+      "secluded-args" => SECLUDED_ARGS_REASON,
       # Measured: rsync 3.5.0 removed the switch — `rsync --use-qsort` answers
       # "unknown option" and exits 1 — and the list's order is the protocol's
       # rather than the sort implementation's in any case, so there is nothing
@@ -90,6 +113,7 @@ module OpenRsyncCrystal
       'q' => :quiet,
       'r' => :recursive,
       'R' => :relative,
+      's' => :secluded_args,
       'S' => :sparse,
       't' => :preserve_times,
       'T' => :temp_dir,
@@ -184,7 +208,9 @@ module OpenRsyncCrystal
       "no-open-noatime"     => {:open_noatime, false},
       "no-owner"            => {:preserve_uids, false},
       "no-partial"          => {:partial, false},
+      "no-inc-recursive"    => {:inc_recursive, false},
       "no-prune-empty-dirs" => {:prune_empty, false},
+      "no-secluded-args"    => {:secluded_args, false},
       "no-perms"            => {:preserve_perms, false},
       "no-r"                => {:recursive, false},
       "no-recursive"        => {:recursive, false},
@@ -358,7 +384,21 @@ module OpenRsyncCrystal
         command.log_file = Command.log_name(value)
         nil
       },
-      rsh:    ->(command : Command, _on : Bool, value : String?) { command.rsh(value); nil },
+      rsh: ->(command : Command, _on : Bool, value : String?) { command.rsh(value); nil },
+      # The positive spellings are answered by `DECLINED` before the table is
+      # consulted; these two arms are what the `--no-` forms land on, and a
+      # negation of something this port never turns on is the state it is always
+      # in, so only the positive spelling is refused.
+      secluded_args: ->(_command : Command, on : Bool, _value : String?) {
+        raise UsageError.new("-s is refused: #{SECLUDED_ARGS_REASON}") if on
+
+        nil
+      },
+      inc_recursive: ->(_command : Command, on : Bool, _value : String?) {
+        raise UsageError.new("--inc-recursive is refused: #{INC_RECURSIVE_REASON}") if on
+
+        nil
+      },
       filter: ->(command : Command, _on : Bool, value : String?) {
         command.rules.add(value.to_s, Core::RuleType::None, delimiter: command.rule_delimiter)
         nil

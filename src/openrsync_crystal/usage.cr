@@ -87,6 +87,10 @@ module OpenRsyncCrystal
       `-X` and `-A` carry extended attributes and access control lists, and a
       doubled `-X` is rsync's copy-all mode. Both need protocol 30 and raise
       the default to it.
+
+      `--secluded-args`/`-s` and `--inc-recursive` are refused by name: both
+      change the connection itself, and the ssh transport does not carry either
+      yet.
       TEXT
 
     def text : String

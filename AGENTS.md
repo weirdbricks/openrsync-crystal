@@ -68,6 +68,27 @@ When no remote host is at hand, the ssh shard's
 `openrsync-crystal-ssh/spec/support/local_sshd.sh` starts stock rsync and an
 sshd in a container on `127.0.0.1` and prints the exports to run the spec with.
 
+## Blocked on the ssh shard
+
+Two options are refused by name rather than carried, because the decision they
+make happens inside `openrsync-crystal-ssh`'s transport, which does not expose
+it yet:
+
+- `--secluded-args`/`-s` and `--protect-args`: the core builds the secluded word
+  list (`ServerArgs.protected_arguments`) and writes it
+  (`Handshake.client(arguments:)`), and `ServerArgs.build` takes `protect_args`
+  to stop the command line. The shard's `Command.build` and `Transport.connect`
+  pass neither, so the letter and the words cannot both be sent.
+- `--inc-recursive`: the `i` letter comes from `ServerArgs.build(inc_recurse:)`,
+  and honouring it needs `Session.new(inc_recurse_requested:)`. The shard's
+  `Transport.connect` builds the session with neither.
+
+The fix is one shard deeper: `Transport.open`/`connect` and `Command.build` need
+`protect_args:`/`arguments:` and `inc_recurse:`, and `Session.new` needs
+`inc_recurse_requested:` (and, for `--checksum-choice`, `checksum_choice:`).
+Until a release of that shard carries them, both switches stay refused with the
+reason, and the CLI never asks for a chunked list or a secluded command line.
+
 ## Gates
 
 `git config core.hooksPath .githooks` enables the pre-commit hook: ameba over

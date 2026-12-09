@@ -128,6 +128,14 @@ first is what keeps a caller from believing it was shown.
 - **`--address` and `--port`** are not implemented; they are unknown options
   rather than silently ignored ones. ACLs, xattrs, `--out-format` and the log
   file are carried, and described under "Attributes and logging" below.
+- **`--secluded-args`/`-s` and `--inc-recursive`** are refused by name. Both
+  change the connection rather than the transfer: `-s` stops the remote command
+  line and moves the rest of it onto the wire, and incremental recursion carries
+  the file list in chunks during the transfer. Both are decided inside the ssh
+  shard's transport, which does not hand either through yet, so a peer told `-s`
+  would wait for a word list nobody sends, and one asked for a chunked list
+  would send a format this side could not read. Their `--no-` forms name the
+  state every run here is in, so they are accepted and change nothing.
 - **`--iconv`** is refused by name rather than as an unknown option: filename
   conversion is the arrival-order index space, the same structural change
   incremental recursion would need, and it buys nothing on its own. No charset
