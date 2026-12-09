@@ -43,6 +43,26 @@ because nothing here knows those layouts. rsync's own `--protocol` accepts
 anything down to 20; this port is narrower because it is a client of exactly
 those versions.
 
+### List shape
+
+`-d`/`--dirs` lists a directory the command line names without walking below
+it, and `-r` takes precedence over it, as rsync's manual says. `-m` /
+`--prune-empty-dirs` asks for a directory that ends up with nothing below it to
+be left out, which is the reading side's decision. `--list-only` prints the
+transfer instead of making it, on this side, and creates nothing: the wire it
+speaks is the one a transfer that asks for no file speaks. `-C` /
+`--cvs-exclude` expands the CVS ignore list — `*.o`, `*~`, `#*#`, `core` and a
+per-directory `.cvsignore` — on the side that holds the tree being sent, and
+the `C` letter asks the peer for the same. `--force` lets a receiving side
+delete a directory it has to replace, and travels to a receiving peer only.
+
+`--prune-empty-dirs` needs protocol 29, which is the first version whose peer
+accepts the option on its own command line; the switch raises the default
+announcement to 29, and a caller that named a lower `--protocol` is refused by
+name. `--use-qsort` is refused by name too: rsync 3.5.0 removed it (it answers
+"unknown option" and exits 1), and the order of a list is the protocol's here
+whatever a caller asks.
+
 ### What it does not do
 
 - **rsync daemon mode** (`rsync://`, `host::module`) is refused by name.

@@ -34,7 +34,7 @@ module OpenRsyncCrystal
       :copy_unsafe_links, :keep_dirlinks, :ignore_existing,
       :ignore_non_existing, :ignore_errors, :force_delete, :del_excl,
       :partial, :backup, :bit8, :from0, :omit_dir_times, :omit_link_times,
-      :acls, :fake_super,
+      :acls, :fake_super, :dirs, :prune_empty, :list_only,
     }
 
     # rsync switches this port declines on purpose, with the reason. Each is a
@@ -44,6 +44,13 @@ module OpenRsyncCrystal
     DECLINED = {
       "iconv" => "this port declines it deliberately and the peer's own charset " \
                  "is never sent; convert the names on either end instead",
+      # Measured: rsync 3.5.0 removed the switch — `rsync --use-qsort` answers
+      # "unknown option" and exits 1 — and the list's order is the protocol's
+      # rather than the sort implementation's in any case, so there is nothing
+      # to ask for.
+      "use-qsort" => "stock rsync 3.5.0 has no such option (measured: it answers " \
+                     "\"unknown option\" and exits 1), and this port always sorts a " \
+                     "list the way the protocol compares it",
     }
 
     # The short switches, from openrsync's `rsync_shopts`.
@@ -58,6 +65,7 @@ module OpenRsyncCrystal
       'c' => :checksum,
       'C' => :cvs,
       'A' => :acls,
+      'd' => :dirs,
       'D' => :devices_specials,
       'e' => :rsh,
       'f' => :filter,
@@ -71,6 +79,7 @@ module OpenRsyncCrystal
       'K' => :keep_dirlinks,
       'l' => :preserve_links,
       'L' => :copy_links,
+      'm' => :prune_empty,
       'n' => :dry_run,
       'O' => :omit_dir_times,
       'o' => :preserve_uids,
@@ -122,6 +131,7 @@ module OpenRsyncCrystal
       "delete-during"       => {:delete_during, true},
       "delete-excluded"     => {:del_excl, true},
       "devices"             => {:devices, true},
+      "dirs"                => {:dirs, true},
       "dry-run"             => {:dry_run, true},
       "exclude"             => {:exclude, true},
       "exclude-from"        => {:exclude_from, true},
@@ -146,6 +156,7 @@ module OpenRsyncCrystal
       "keep-dirlinks"       => {:keep_dirlinks, true},
       "link-dest"           => {:link_dest, true},
       "links"               => {:preserve_links, true},
+      "list-only"           => {:list_only, true},
       "max-delete"          => {:max_delete, true},
       "max-size"            => {:max_size, true},
       "min-size"            => {:min_size, true},
@@ -155,6 +166,8 @@ module OpenRsyncCrystal
       "no-R"                => {:relative, false},
       "no-W"                => {:whole_file, false},
       "no-devices"          => {:devices, false},
+      "no-dirs"             => {:dirs, false},
+      "no-force"            => {:force_delete, false},
       "no-group"            => {:preserve_gids, false},
       "no-implied-dirs"     => {:noimpdirs, true},
       "no-links"            => {:preserve_links, false},
@@ -162,6 +175,7 @@ module OpenRsyncCrystal
       "no-omit-link-times"  => {:omit_link_times, false},
       "no-owner"            => {:preserve_uids, false},
       "no-partial"          => {:partial, false},
+      "no-prune-empty-dirs" => {:prune_empty, false},
       "no-perms"            => {:preserve_perms, false},
       "no-r"                => {:recursive, false},
       "no-recursive"        => {:recursive, false},
@@ -176,6 +190,7 @@ module OpenRsyncCrystal
       "partial"             => {:partial, true},
       "perms"               => {:preserve_perms, true},
       "progress"            => {:progress, true},
+      "prune-empty-dirs"    => {:prune_empty, true},
       "protocol"            => {:protocol, true},
       "quiet"               => {:quiet, true},
       "recursive"           => {:recursive, true},
@@ -630,6 +645,9 @@ module OpenRsyncCrystal
         del_excl: @flags[:del_excl],
         devices: @flags[:devices],
         cvs_exclude: @flags[:cvs_exclude],
+        dirs: @flags[:dirs],
+        prune_empty: @flags[:prune_empty],
+        list_only: @flags[:list_only],
         force_delete: @flags[:force_delete],
         from0: @flags[:from0],
         files_from: !@files_from_path.nil?,
@@ -699,6 +717,15 @@ module OpenRsyncCrystal
     private def settle_protocol : Nil
       if compression?
         settle_floor(30, "cannot compress", "the negotiated method needs 30 or higher")
+      end
+      # `--prune-empty-dirs` is only readable from protocol 29, and it is the
+      # peer that says so: a stock rsync 3.5.0 receiver answers the option's
+      # own command line with "--prune-empty-dirs requires protocol 29 or
+      # higher (negotiated 27)" and exits 2. The version is one number for the
+      # whole transfer here, so the floor applies whichever end prunes.
+      if @flags[:prune_empty]
+        settle_floor(29, "cannot prune empty directories",
+          "--prune-empty-dirs needs a peer at protocol 29 or higher")
       end
       return unless attributes?
 

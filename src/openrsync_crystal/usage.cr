@@ -30,6 +30,7 @@ module OpenRsyncCrystal
       \t[--delete] [--del] [--delete-before] [--delete-during]
       \t[--delete-delay] [--delete-after] [--delete-excluded]
       \t[--devices] [--specials] [-D]
+      \t[--dirs, -d] [--prune-empty-dirs, -m] [--list-only]
       \t[--dry-run, -n]
       \t[--exclude=pattern] [--exclude-from=file]
       \t[--filter=rule, -f rule] [--include=pattern] [--include-from=file]
@@ -64,6 +65,7 @@ module OpenRsyncCrystal
       \t[--help, -h] [--version, -V]
       \t[--no-times] [--no-perms] [--no-links] [--no-group] [--no-owner]
       \t[--no-devices] [--no-specials] [--no-recursive] [--no-relative]
+      \t[--no-dirs] [--no-prune-empty-dirs] [--no-force]
       \t[--no-whole-file] [--no-partial]
 
       Compression is `zstd`, `lz4` (when liblz4 is installed), `zlibx` or the

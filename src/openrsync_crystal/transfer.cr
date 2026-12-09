@@ -117,6 +117,7 @@ module OpenRsyncCrystal
         sender = Core::Sender.new(session, options, source_ends.map(&.path),
           @command.rules, names)
         sender.progress = Core::Progress.new(@output) if @command.progress?
+        sender.listing_io = @output if options.list_only
         sender.run
         @stats = sender.stats
       end
@@ -134,6 +135,7 @@ module OpenRsyncCrystal
         receiver = Core::Receiver.new(session, options, sink, @command.rules, names)
         receiver.itemize_io = @output if @command.itemize?
         receiver.progress = Core::Progress.new(@output) if @command.progress?
+        receiver.listing_io = @output if options.list_only
         receiver.run
         @stats = receiver.stats
         @errors = receiver.errors

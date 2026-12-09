@@ -94,6 +94,12 @@ path and content only, because a real host may disagree about permissions.
 - **`-i` is refused on a push.** The itemized line is the receiving side's
   report, and at protocol 27 the core has no channel for the peer's log lines,
   so a push would silently print nothing.
+- **`-m` raises the default protocol to 29, whichever end prunes.** A stock
+  rsync 3.5.0 receiver refuses `--prune-empty-dirs` on its own command line
+  below 29, and the version is one number for both ends here, so a `-m` pull
+  that named `--protocol=27` is refused even though rsync would let it run its
+  own pruning locally. The alternative was a direction-dependent floor, and the
+  direction is not known while argv is being read.
 - **A `--files-from` list is read by the CLI.** The core takes the parsed
   names; which file they came from is argv's business.
 - **`-e` is one word here too.** The shell has to quote it, exactly as

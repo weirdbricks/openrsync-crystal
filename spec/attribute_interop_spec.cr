@@ -186,20 +186,4 @@ class AttributeInteropTest < Minitest::Test
 
     Core::Acls.fetch_path(path)
   end
-
-  # Points the stand-in at a log file for one run, so the remote command line
-  # it was handed can be read back.
-  private def peer_argv(&)
-    root = scratch_root
-    log = File.join(root, "argv.log")
-    File.write(log, "")
-    previous = ENV["OPENRSYNC_CLI_ARGV"]?
-    ENV["OPENRSYNC_CLI_ARGV"] = log
-    begin
-      yield log
-    ensure
-      previous ? (ENV["OPENRSYNC_CLI_ARGV"] = previous) : ENV.delete("OPENRSYNC_CLI_ARGV")
-      FileUtils.rm_rf(root)
-    end
-  end
 end
