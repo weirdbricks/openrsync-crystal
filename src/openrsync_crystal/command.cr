@@ -20,7 +20,7 @@ module OpenRsyncCrystal
       :files_from, :block_size, :temp_dir, :max_delete, :max_size, :min_size,
       :bwlimit, :rsync_path, :backup_dir, :suffix, :contimeout, :compare_dest,
       :copy_dest, :link_dest, :protocol, :compress_choice, :compress_level,
-      :skip_compress, :max_alloc,
+      :skip_compress, :max_alloc, :out_format, :log_file, :log_file_format,
     }
 
     # The keys that are exactly one switch in the options record, so their name
@@ -158,6 +158,8 @@ module OpenRsyncCrystal
       "keep-dirlinks"       => {:keep_dirlinks, true},
       "link-dest"           => {:link_dest, true},
       "links"               => {:preserve_links, true},
+      "log-file"            => {:log_file, true},
+      "log-file-format"     => {:log_file_format, true},
       "list-only"           => {:list_only, true},
       "max-alloc"           => {:max_alloc, true},
       "max-delete"          => {:max_delete, true},
@@ -191,6 +193,7 @@ module OpenRsyncCrystal
       "numeric-ids"         => {:numeric_ids, true},
       "one-file-system"     => {:one_file_system, true},
       "open-noatime"        => {:open_noatime, true},
+      "out-format"          => {:out_format, true},
       "owner"               => {:preserve_uids, true},
       "partial"             => {:partial, true},
       "perms"               => {:preserve_perms, true},
@@ -332,6 +335,24 @@ module OpenRsyncCrystal
       },
       skip_compress: ->(command : Command, _on : Bool, value : String?) {
         command.skip_compress = value
+        nil
+      },
+      # The two formats are read here rather than deeper in, because a format
+      # this port cannot fill is the caller's command line: stock rsync 3.5.0
+      # takes an unknown escape quietly and drops it, which would silently print
+      # less than was asked for, so this side refuses the word by name instead.
+      out_format: ->(command : Command, _on : Bool, value : String?) {
+        command.out_format = Command.format("--out-format", value)
+        nil
+      },
+      log_file_format: ->(command : Command, _on : Bool, value : String?) {
+        command.log_format = Command.format("--log-file-format", value)
+        nil
+      },
+      # The log file's name is a path this side opens, so an empty one names no
+      # file at all. The name a *peer* sends is checked where it is opened.
+      log_file: ->(command : Command, _on : Bool, value : String?) {
+        command.log_file = Command.log_name(value)
         nil
       },
       rsh:    ->(command : Command, _on : Bool, value : String?) { command.rsh(value); nil },
@@ -506,6 +527,13 @@ module OpenRsyncCrystal
     # `--skip-compress`, the suffix list rsync gives the sending side.
     property skip_compress : String? = nil
 
+    # `--out-format`, the shape of the line a receiving side prints per item,
+    # and `--log-file`/`--log-file-format`, the file it writes those lines to
+    # instead. Both formats are read at parse time; see `Command.format`.
+    property out_format : String? = nil
+    property log_file : String? = nil
+    property log_format : String? = nil
+
     # How many times `-X`/`--xattrs` was given: one carries extended
     # attributes, and rsync's second one is the copy-all mode that carries
     # rsync's own attribute names as data as well. The count is what says which
@@ -640,7 +668,6 @@ module OpenRsyncCrystal
         temp_dir: @temp_dir,
         backup_dir: @backup_dir,
         backup_suffix: @backup_suffix,
-        out_format: nil,
         basedir: @basedir,
         alt_base_mode: @base_mode,
         del: @delete_mode,
@@ -675,6 +702,9 @@ module OpenRsyncCrystal
         open_noatime: @flags[:open_noatime],
         max_alloc: @max_alloc,
         max_alloc_arg: @max_alloc_arg,
+        out_format: @out_format,
+        log_file: @log_file,
+        log_format: @log_format,
         force_delete: @flags[:force_delete],
         from0: @flags[:from0],
         files_from: !@files_from_path.nil?,
@@ -829,6 +859,36 @@ module OpenRsyncCrystal
       raise UsageError.new("#{option}: #{text.inspect} is too large") if product >= Int64::MAX.to_f
 
       product.to_i64
+    end
+
+    # An `--out-format` or `--log-file-format` format. The core's `LogFile`
+    # knows which escapes this port can fill, and a format holding another one
+    # is refused rather than expanded into a line that says something else; the
+    # refusal names the option and the escape.
+    def self.format(option : String, value : String?) : String
+      text = value.to_s
+      Core::LogFile::Format.parse(text, option)
+      text
+    rescue ex : Core::Error
+      raise UsageError.new(ex.message.to_s)
+    end
+
+    # `--log-file`'s name, which this side opens for writing. An empty word
+    # names no file, and a control byte would reach the open as something other
+    # than a path.
+    def self.log_name(value : String?) : String
+      text = value.to_s
+      raise UsageError.new("--log-file needs a file name") if text.empty?
+
+      text.to_slice.each_with_index do |byte, index|
+        next unless byte < 0x20 || byte == 0x7f
+
+        code = byte.to_s(16).rjust(2, '0')
+        raise UsageError.new(
+          "--log-file holds a control byte (0x#{code}) at offset #{index}: #{text.inspect}")
+      end
+
+      text
     end
 
     # `--max-alloc`: rsync's own grammar and its own refusals, read through the

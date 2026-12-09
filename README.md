@@ -76,6 +76,24 @@ travels in the spelling it was given, which is rsync's own rule: only a value
 that differs from the default goes onto the peer's command line. Its grammar
 and its refusals are the core's `SizeArg`, which is rsync's.
 
+### Reports and logging
+
+`--out-format=FORMAT` shapes the line a receiving side prints for each item, and
+naming it asks for those lines: `-i` is not needed beside it. `--log-file=FILE`
+writes the same lines to a file instead, in `--log-file-format`'s shape
+(`%i %n%L` when that was not named) — the two formats are separate, which is
+rsync's own split. A format holding an escape this port cannot fill (`%i %n %L
+%l %M %o %p %t %B %%` are the ones it can) is refused by name at parse time,
+where stock rsync drops the escape and prints less than was asked for.
+
+Both are the *receiving* side's report, so a pull prints them and a push
+refuses them: `-i`, `--out-format` and `--log-file` on a push are each answered
+by name, because a remote receiver's report has no channel back into this
+process at protocol 27. `--out-format` still puts the reduced
+`--log-format=%i` hint on a push's peer before that refusal — the hint is what
+tells a stock receiver the caller wants itemized output, and refusing the run
+first is what keeps a caller from believing it was shown.
+
 ### What it does not do
 
 - **rsync daemon mode** (`rsync://`, `host::module`) is refused by name.
@@ -88,7 +106,8 @@ and its refusals are the core's `SizeArg`, which is rsync's.
   through the way rsync passes them; a level with no `-z` turns compression on
   by itself, as rsync's does.
 - **`-i` on a push** is refused: itemizing is the receiving side's report, and
-  a remote receiver has no channel back at protocol 27.
+  a remote receiver has no channel back at protocol 27. `--out-format` and
+  `--log-file` are refused there too, for the same reason.
 - **`--address` and `--port`** are not implemented; they are unknown options
   rather than silently ignored ones. ACLs, xattrs, `--out-format` and the log
   file are carried, and described under "Attributes and logging" below.

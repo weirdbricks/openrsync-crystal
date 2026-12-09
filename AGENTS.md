@@ -91,9 +91,11 @@ path and content only, because a real host may disagree about permissions.
 - **`-h` is the usage.** openrsync's `-h` prints the usage and rsync's means
   human-readable; this command follows openrsync because it does not implement
   human-readable sizes.
-- **`-i` is refused on a push.** The itemized line is the receiving side's
-  report, and at protocol 27 the core has no channel for the peer's log lines,
-  so a push would silently print nothing.
+- **`-i` is refused on a push**, and so are `--out-format` and `--log-file`.
+  The itemized line is the receiving side's report, and at protocol 27 the core
+  has no channel for the peer's log lines, so a push would silently print
+  nothing. A format this port cannot fill is refused at parse time as well,
+  where stock rsync drops the escape.
 - **`-m` raises the default protocol to 29, whichever end prunes.** A stock
   rsync 3.5.0 receiver refuses `--prune-empty-dirs` on its own command line
   below 29, and the version is one number for both ends here, so a `-m` pull

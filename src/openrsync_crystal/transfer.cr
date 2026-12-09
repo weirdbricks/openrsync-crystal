@@ -22,7 +22,7 @@ module OpenRsyncCrystal
       remote = source_ends.select(&.remote?)
 
       mode, host = mode_and_host(source_ends, sink_end, remote)
-      check_itemize(mode)
+      check_reports(mode)
       names = names_for(sources)
 
       started = Time.instant
@@ -84,14 +84,26 @@ module OpenRsyncCrystal
       end
     end
 
-    # `-i` is the receiving side's report, and a remote receiver never reaches
-    # this process's stdout: the core has no channel for the peer's log lines
-    # at protocol 27, so a push would silently itemize nothing.
-    private def check_itemize(mode : Symbol) : Nil
-      return unless mode == :sender && @command.itemize?
+    # The reports are the receiving side's, and a remote receiver's never reach
+    # this process's stdout: the core has no channel for a peer's log lines at
+    # protocol 27, so a push would silently report nothing at all. Every switch
+    # that asks for one is refused by name rather than accepted and dropped.
+    private def check_reports(mode : Symbol) : Nil
+      return unless mode == :sender
+      return unless @command.itemize? || @command.out_format || @command.log_file
 
       raise UsageError.new(
-        "-i itemizes the receiving side, which a remote receiver cannot report yet")
+        "-i itemizes the receiving side, which a remote receiver cannot report yet") if @command.itemize?
+
+      if @command.out_format
+        raise UsageError.new(
+          "--out-format prints the receiving side's report, which a remote " \
+          "receiver cannot send back yet")
+      end
+
+      raise UsageError.new(
+        "--log-file is written by the receiving side, and a remote receiver's " \
+        "log cannot be written here yet")
     end
 
     # `--files-from` names are relative to one source directory, so the option
@@ -133,7 +145,7 @@ module OpenRsyncCrystal
         verbose: @command.verbose, stderr_sink: @diagnostics,
         protocol: @command.protocol) do |session|
         receiver = Core::Receiver.new(session, options, sink, @command.rules, names)
-        receiver.itemize_io = @output if @command.itemize?
+        receiver.itemize_io = @output if @command.itemize? || @command.out_format
         receiver.progress = Core::Progress.new(@output) if @command.progress?
         receiver.listing_io = @output if options.list_only
         receiver.run
