@@ -12,7 +12,10 @@ grammar, the direction, and the exit status.
 
 It is **not** an official openrsync project, and it is **not** a complete
 `rsync`: it speaks protocols 27 to 33, remote-shell mode only, and the default
-is the oldest of that range (`-z` raises it to 30, which compression needs).
+is the oldest of that range. Individual switches have their own floor — `-z` and
+the attribute switches need 30, `--prune-empty-dirs` needs 29 — and each raises
+the announcement to it unless a lower `--protocol` was named, which is refused
+instead.
 
 ## Status
 
@@ -125,10 +128,8 @@ where stock rsync drops the escape and prints less than was asked for.
 Both are the *receiving* side's report, so a pull prints them and a push
 refuses them: `-i`, `--out-format` and `--log-file` on a push are each answered
 by name, because a remote receiver's report has no channel back into this
-process at protocol 27. `--out-format` still puts the reduced
-`--log-format=%i` hint on a push's peer before that refusal — the hint is what
-tells a stock receiver the caller wants itemized output, and refusing the run
-first is what keeps a caller from believing it was shown.
+process at protocol 27. The refusal comes before anything is spawned, so the
+peer is never told about a report this side could not have shown.
 
 ### What it does not do
 
