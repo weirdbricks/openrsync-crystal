@@ -10,9 +10,14 @@ module OpenRsyncCrystal
     # what a receiver counting failed entries reports.
     PARTIAL = 23
 
+    # Status rsync gives a transfer where the only failures are files that
+    # vanished before they could be transferred.
+    VANISHED = 24
+
     def initialize(@command : Command, @output : IO = STDOUT, @diagnostics : IO = STDERR)
       @stats = Core::TransferStats.new
       @errors = 0_i64
+      @vanished = false
     end
 
     def run : Int32
@@ -193,6 +198,8 @@ module OpenRsyncCrystal
         sender.listing_io = @output if options.list_only
         sender.run
         @stats = sender.stats
+        @errors = sender.errors
+        @vanished = !sender.vanished.zero?
       end
 
       finish(outcome)
@@ -213,6 +220,7 @@ module OpenRsyncCrystal
         receiver.run
         @stats = receiver.stats
         @errors = receiver.errors
+        @vanished = receiver.vanished?
       end
 
       finish(outcome)
@@ -224,6 +232,7 @@ module OpenRsyncCrystal
     private def finish(outcome : OpenRsyncCrystalSsh::Outcome) : Int32
       return outcome.status unless outcome.status.zero?
       return PARTIAL unless @errors.zero?
+      return VANISHED if @vanished
 
       0
     end
